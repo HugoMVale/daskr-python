@@ -1,5 +1,10 @@
 # daskr (-python)
 
+[![Test-Linux](https://github.com/HugoMVale/daskr-python/actions/workflows/test-linux.yml/badge.svg)](https://github.com/HugoMVale/daskr-python/actions)
+[![codecov](https://codecov.io/gh/HugoMVale/daskr-python/graph/badge.svg?token=B9sFyJiweC)](https://codecov.io/gh/HugoMVale/daskr-python)
+[![Latest Commit](https://img.shields.io/github/last-commit/HugoMVale/daskr-python)](https://img.shields.io/github/last-commit/HugoMVale/odrpack-python)
+![PyPI - Downloads](https://img.shields.io/pypi/dm/daskr?label=PyPI%20downloads)
+
 ## Description
 
 This Python package provides bindings to [daskr](https://github.com/HugoMVale/daskr), a
