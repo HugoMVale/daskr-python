@@ -59,9 +59,3 @@ solution is returned at every internal step.
 - [Robertson's problem](examples/robertson.ipynb): a stiff DAE with roots.
 - [Heat equation](examples/heat.ipynb): Krylov methods and built-in preconditioners.
 - The [API reference](reference.md).
-
-## License
-
-`daskr` is MIT licensed. The package bundles the DASKR library (Lawrence Livermore National
-Laboratory) and the Reference BLAS; their licenses are installed next to the shared library
-(`LICENSE-DASKR`, `LICENSE-BLAS`).

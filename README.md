@@ -60,7 +60,3 @@ See the [documentation](https://hugomvale.github.io/daskr-python/) for the user 
 examples (Robertson's problem with roots; a heat equation with Krylov methods and
 preconditioners) and the API reference.
 
-## License
-
-MIT. The wheels bundle DASKR (Lawrence Livermore National Laboratory) and the Reference
-BLAS; their licenses are installed next to the library (`LICENSE-DASKR`, `LICENSE-BLAS`).
