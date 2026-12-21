@@ -56,8 +56,13 @@ endforeach
 python.install_sources(
   [
     'src/daskr/__init__.py',
+    'src/daskr/_callbacks.py',
     'src/daskr/_codes.py',
+    'src/daskr/_errors.py',
     'src/daskr/_native.py',
+    'src/daskr/_options.py',
+    'src/daskr/_solve.py',
+    'src/daskr/_solver.py',
     'src/daskr/py.typed',
   ],
   subdir: 'daskr',

@@ -1,8 +1,10 @@
 """Tests of the package metadata."""
 
+import doctest
 import importlib.resources
 
 import daskr
+from daskr import _solve, _solver
 
 
 def test_version():
@@ -25,3 +27,24 @@ def test_licenses_are_bundled():
     files = importlib.resources.files("daskr")
     assert (files / "LICENSE-DASKR").is_file()
     assert (files / "LICENSE-BLAS").is_file()
+
+
+def test_doctests():
+    """Run the examples of the docstrings."""
+    for module in (_solve, _solver):
+        result = doctest.testmod(module)
+        assert result.attempted > 0
+        assert result.failed == 0
+
+
+def test_public_api():
+    """Check the public names."""
+    expected = {
+        "solve_dae", "DAESolver", "Result", "Output", "Statistics", "Status",
+        "IllegalReason", "Dense", "Banded", "Krylov", "BandedPreconditioner",
+        "ILUPreconditioner", "UserPreconditioner", "InitialConditionOptions",
+        "DaskrError", "IllegalInputError", "IntegrationError", "RecoverableError",
+        "ToleranceWarning",
+        "__version__",
+    }  # fmt: skip
+    assert set(daskr.__all__) == expected
