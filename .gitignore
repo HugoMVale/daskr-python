@@ -1,0 +1,36 @@
+__pycache__/
+*.py[cod]
+.python-version
+
+# subprojects: keep only the wrap files
+/subprojects/*
+!/subprojects/*.wrap
+
+# build and packaging
+build/
+dist/
+wheels/
+*.egg-info/
+*.so
+*.so.*
+*.dylib
+*.dll
+
+# tests and tools
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+.cache/
+.hypothesis/
+
+# environments
+.venv/
+.env
+.envrc
+
+# docs
+/site
+docs/_build/
+.ipynb_checkpoints/

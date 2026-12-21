@@ -1,0 +1,78 @@
+[project]
+name = "daskr"
+dynamic = ["version"]
+description = "Python bindings for DASKR, a solver of differential-algebraic equations."
+requires-python = ">= 3.12"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Hugo Vale", email = "57530119+HugoMVale@users.noreply.github.com" },
+]
+keywords = ["mathematics", "differential-algebraic equations", "DAE"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+
+dependencies = ["numpy>=1.26"]
+
+[project.urls]
+Repository = "https://github.com/HugoMVale/daskr-python"
+
+[dependency-groups]
+dev = [
+    "meson-python>=0.18.0",
+    "pytest>=8.4.1",
+    "pytest-cov>=6.2.1",
+    "build>=1.5.0",
+    "ruff>=0.17.1",
+    "pyrefly>=1.4.0",
+    "pre-commit>=4.0.0",
+    "ninja>=1.13.2",
+    "scipy>=1.12",
+]
+
+[build-system]
+build-backend = "mesonpy"
+requires = ["meson-python>=0.18.0"]
+
+[tool.meson-python.args]
+install = ["--skip-subprojects"]
+dist = ["--include-subprojects"]
+
+[tool.pytest.ini_options]
+norecursedirs = ["subprojects"]
+addopts = "-v"
+testpaths = ["tests"]
+
+[tool.pyrefly]
+search-path = ["src", "tests"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.ruff]
+line-length = 90
+target-version = "py312"
+extend-exclude = ["subprojects"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "D", "NPY201"]
+ignore = ["D100", "D104", "D205", "E502", "F403"]
+unfixable = ["F401"]
+pydocstyle = { convention = 'numpy' }
+
+[tool.ruff.format]
+line-ending = "auto"
