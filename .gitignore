@@ -34,3 +34,4 @@ htmlcov/
 /site
 docs/_build/
 .ipynb_checkpoints/
+NOTES.md
