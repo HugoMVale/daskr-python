@@ -1,0 +1,170 @@
+# User guide
+
+## Two interfaces
+
+- `daskr.solve_dae` integrates over an interval `t_span` in one call and returns a
+  `Result`.
+- `daskr.DAESolver` is the object behind it. It lets you advance the solution step by step,
+  inspect it, change limits and restart (see [below](#step-by-step-control)).
+
+Both take the same options. All arrays are `float64` and are copied on input; returned
+arrays are new and owned by you.
+
+## Writing the residual
+
+The system is written as $G(t, y, \dot y) = 0$, and `res(t, y, ydot)` returns
+$G$ as an array of shape `(neq,)`. There is no distinction between differential and
+algebraic equations in the residual:
+
+```python
+def res(t, y, ydot):
+    return np.array([
+        ydot[0] + 0.04 * y[0] - 1e4 * y[1] * y[2],   # differential
+        ydot[1] - 0.04 * y[0] + 1e4 * y[1] * y[2] + 3e7 * y[1] ** 2,
+        y[0] + y[1] + y[2] - 1.0,                    # algebraic
+    ])
+```
+
+The arguments `y` and `ydot` are copies: you may modify or keep them.
+
+## Jacobian
+
+The optional `jac(t, y, ydot, cj)` returns the *iteration matrix*
+
+$$
+\frac{\partial G}{\partial y} + c_j \frac{\partial G}{\partial \dot y},
+$$
+
+where `cj` is a scalar chosen by the solver at each step. For an ODE $y' = f(y)$ written as
+$y' - f(y) = 0$ this is $c_j I - \partial f/\partial y$. Without `jac`, the matrix is
+approximated by finite differences (costly for large systems). `jac` is not allowed with
+`Krylov`.
+
+For `Dense()` it returns an array of shape `(neq, neq)`. For `Banded(ml, mu)` it returns
+the matrix in the "ab" format of `scipy.linalg.solve_banded`, an array of shape
+`(ml + mu + 1, neq)` with
+
+```
+ab[mu + i - j, j] == a[i, j]
+```
+
+For example, for a tridiagonal matrix (`ml = mu = 1`): row 0 holds the superdiagonal
+(`ab[0, 1:] = a[i, i+1]`), row 1 the diagonal, row 2 the subdiagonal (`ab[2, :-1] =
+a[i+1, i]`). The binding converts it to the internal storage of the library.
+
+## Choosing a linear solver
+
+| `linear_solver`               | Use it when                                            |
+|-------------------------------|--------------------------------------------------------|
+| `Dense()` (default)           | Small or moderate systems (up to a few hundred).       |
+| `Banded(ml, mu)`              | The iteration matrix is banded.                        |
+| `Krylov(preconditioner=...)`  | Large, sparse systems; no matrix is stored.            |
+
+`Krylov` accepts a preconditioner, which is critical for performance:
+
+- `BandedPreconditioner(ml, mu)`: a banded approximation of the iteration matrix, built by
+  finite differences of `res`.
+- `ILUPreconditioner(ml, mu, ...)`: an incomplete LU factorization (SPARSKIT) of a sparse
+  approximation built the same way. Its other options control fill-in and dropping; the
+  defaults are those of the daskr example `heat_ilu`.
+- `UserPreconditioner(setup, solve)`: your own. `setup(t, y, ydot, savr, rwt, h, cj)` is
+  called when the preconditioner must be refreshed (it may be `None`); `solve(t, y, ydot,
+  savr, rwt, cj, epslin, b)` returns the solution `x` of `P x = b`.
+
+`Krylov(max_dimension=..., max_restarts=..., tolerance=...)` tunes GMRES. The
+[heat equation example](examples/heat.ipynb) compares the options. The counters in
+`Result.stats` / `DAESolver.statistics` (`linear_iterations`, `precond_solves`,
+`precond_res_evals`, ...) tell you what each choice costs.
+
+## Tolerances
+
+`rtol` and `atol` are scalars or arrays of shape `(neq,)`. Use a vector `atol` when the
+components have very different scales.
+
+## Initial conditions
+
+The initial values `y0`, `ydot0` must be consistent: they must satisfy $G(t_0, y_0,
+\dot y_0) = 0$. If you do not know consistent values, ask the solver to compute them with
+`initial_conditions`:
+
+- `"algebraic"`: you give the differential components of `y0` and the algebraic ones of
+  `ydot0` are irrelevant. The solver computes the algebraic components of `y` and the
+  differential components of `ydot`. Flag the algebraic components with `algebraic=[...]`
+  (True for algebraic).
+- `"y"`: `ydot0` is given and `y` is computed (`dG/dy` must be nonsingular).
+
+`ic_options=InitialConditionOptions(...)` tunes the calculation, and `constraints` imposes
+sign constraints on `y` during it. In `solve_dae`, the corrected values are the first point
+of the result. The calculation uses an artificial step towards the first point of `t_eval`
+(or `min(|tf - t0|, 1)`); if the time scale of your problem is very different, pass `t_eval`
+or use `DAESolver.correct_initial`. For DAEs of index 2 or 3, use
+`exclude_algebraic=True` to exclude the algebraic components from the error test.
+
+## Roots
+
+`roots(t, y, ydot)` returns an array of root functions; the solver locates their zeros.
+The number of functions is determined by one call at the initial point. In `solve_dae`, the
+roots found are in `t_roots`, `y_roots`, `ydot_roots` and `root_directions` (+1 if the
+function increases through zero, -1 if it decreases, 0 for those without a zero); the
+integration continues after a root, unless `stop_at_root=True`. With `DAESolver.solve` or
+`step`, the status `Status.ROOT_FOUND` is returned and `Output.roots` holds the directions;
+call again to continue.
+
+## Step-by-step control
+
+```python
+with daskr.DAESolver(res, 0.0, y0, ydot0, rtol=1e-6, atol=1e-8, roots=roots) as solver:
+    solver.max_step = 0.1
+    while solver.t < 10.0:
+        out = solver.step(10.0, tstop=10.0)
+        if out.status == daskr.Status.ROOT_FOUND:
+            ...
+        if out.status in (daskr.Status.TOO_MANY_STEPS, daskr.Status.TOO_MUCH_ACCURACY):
+            ...  # continuable, see below
+```
+
+- `solve(tout)` integrates until `tout` and interpolates; `step(tout)` returns after each
+  internal step (`Status.STEP_TAKEN`).
+- `tstop` is a point that the solver never evaluates beyond (e.g. the end of the domain
+  of `G`).
+- `restart(t0, y0, ydot0)` begins again, for example after a discontinuity, or after an
+  `IntegrationError`.
+- `statistics`, `tolerances` (they can be increased by the solver) and `t` are available at
+  any time.
+- Release native memory with `close()` or a `with` block.
+
+`Status.TOO_MANY_STEPS` (more than `max_steps` steps in one call) and
+`Status.TOO_MUCH_ACCURACY` (tolerances too small for the machine precision; the solver
+increased them) are returned, not raised: you may call again to continue. `solve_dae`
+continues after the second one and emits a `ToleranceWarning`, and stops with
+`success=False` after the first one.
+
+## Errors
+
+- `daskr.IllegalInputError` (a `ValueError`, and a `daskr.DaskrError`): the library found an
+  illegal input; its `reason` (`IllegalReason`) and `message` say which.
+- `daskr.IntegrationError` (a `RuntimeError`, and a `DaskrError`): the integration failed
+  (repeated error test or convergence failures, singular iteration matrix...). `status` and
+  `t` say what and where. `solve_dae` does not raise it: it returns `success=False` and the
+  solution computed so far.
+- `MemoryError` if the library runs out of memory; ordinary `ValueError`/`TypeError` for
+  arguments that Python can check.
+- Any exception raised in a callback stops the integration and is re-raised unchanged after
+  the C call returns.
+- `daskr.RecoverableError`: raise it from `res`, `jac` or a preconditioner function to say
+  "this `y` is not acceptable here" (for example outside the domain of a function). The
+  solver retries with a smaller step. If it keeps failing, an `IntegrationError` is raised
+  whose `__cause__` is the last `RecoverableError`. In `roots` it is treated as any other
+  exception.
+- A `DAESolver` that is already running (called again from one of its callbacks, or from
+  another thread) raises `RuntimeError`.
+- Ctrl+C is honored at the next callback call (main thread only), and raises
+  `KeyboardInterrupt`.
+
+## Thread safety
+
+The library has no global state: **different solvers can be used concurrently** from
+different threads. One `DAESolver` must not be used by two threads at the same time. The
+callbacks are Python functions and run with the interpreter lock held, so the gain from
+threads is limited by what your callbacks release. A callback must not call the solver that
+is calling it.

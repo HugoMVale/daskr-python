@@ -12,16 +12,70 @@ Local copy of the library: `~/projects/daskr` (tag `v0.2.0`). Read `c/README.md`
 | Phase | Content                                          | Owner (model) | Status  |
 |:-----:|--------------------------------------------------|---------------|---------|
 |   1   | Scaffold, build, `ctypes` declarations, smoke test | Sonnet        | done    |
-|   2   | `DAESolver`, callbacks, options, `solve_dae`, tests | Sonnet        | todo    |
-|  3a   | Documentation (MkDocs, examples)                  | Sonnet        | todo    |
-|  3b   | CI and wheels (GitHub Actions, cibuildwheel)      | Haiku         | todo    |
-|   4   | Review, fixes, feedback report                    | Opus + Sonnet | todo    |
+|   2   | `DAESolver`, callbacks, options, `solve_dae`, tests | Sonnet        | done    |
+|  3a   | Documentation (MkDocs, examples)                  | Sonnet        | done    |
+|  3b   | CI and wheels (GitHub Actions, cibuildwheel)      | Haiku         | done    |
+|   4   | Review, fixes, feedback report                    | Opus + Sonnet | done    |
 
 Phases 3a and 3b run in parallel, after phase 2. Each phase ends with its log entry below.
 
 ### Log
 
 Newest first. What the next phase needs to know; deviations from this plan, with the reason.
+
+- 2026-12-21: phase 4 (review) done. Fixed: a per-solver lock (`RuntimeError` for a
+  re-entrant call from a callback, a second thread, or `close` while running; the getters
+  too, as the C library refuses every call on a running handle); exception hierarchy
+  `DaskrError(Exception)` > `IllegalInputError(ValueError)`, `IntegrationError(RuntimeError)`
+  (supersedes the spec below); return values of callbacks checked with `casting="safe"`.
+  181 tests, 98 % coverage, `mkdocs build --strict` passes. Open, for the user: NaN
+  residuals are not detected (as in C); the artificial `tout` of the initial-condition
+  calculation in `solve_dae`; Windows wheel (DLL directory of the bundled runtime) not
+  verified on CI. Decision of the user: macOS wheels keep the runner's OS version as
+  minimum.
+- 2026-12-21: phase 3b done (CI). Corrected by the orchestrator: no compiler installation
+  in the Linux containers or on Windows (hompack's identical setup builds on all OSes);
+  `uv pip install -ve . --no-build-isolation` after `uv sync` is required (the editable
+  build of `uv sync` is isolated, and the rebuild on import fails).
+
+**2026-12-21 — phase 3a (Sonnet).** Docs done: `mkdocs.yml`, `docs/{index,guide,reference}.md`,
+`docs/examples/{robertson,heat}.ipynb` (executed at build, ~7 s total), `docs/hooks/copyright.py`,
+`docs/css`, `docs/javascripts`, README, `docs` dependency group (no `black`, no `scipy`: not needed
+by the notebooks). `mkdocs build --strict` passes. The guide and README use the new exception
+names (`IllegalInputError`, `IntegrationError(RuntimeError)`, re-entrancy `RuntimeError`);
+`reference.md` lists `IllegalInputError`; re-check after the rename lands.
+
+**2026-12-21 — phase 2 (Sonnet).** Core done: `_errors.py`, `_options.py`, `_callbacks.py`,
+`_solver.py`, `_solve.py`, `__init__.py`; tests `test_solver.py`, `test_solve.py`,
+`test_callbacks.py`, `test_options.py`, `problems.py`, doctests in `test_package.py`. 177 tests
+pass, 98 % line+branch coverage, ruff and pyrefly clean. For phase 3 (docs):
+- Public names: `solve_dae, DAESolver, Result, Output, Statistics, Status, IllegalReason,
+  Dense, Banded, Krylov, BandedPreconditioner, ILUPreconditioner, UserPreconditioner,
+  InitialConditionOptions, DaskrError, IntegrationError, RecoverableError, ToleranceWarning`.
+  All have NumPy docstrings; `solve_dae` and `DAESolver` have doctested examples.
+- `Output`, `Statistics` live in `_solver.py` (not `_solve.py`: avoids a circular import).
+  `DAESolver` also has `.message` (`daskr_message`), not in the spec.
+- Callback arguments are *copies* (writable, owned): views could outlive the call and dangle.
+  Callback return values are copied into C memory (`_check` validates shape and dtype kind).
+- Exceptions: any callback exception stops the integration (C -1) and is re-raised unchanged
+  after the call; `RecoverableError` -> C 1 (retry), final failure is an `IntegrationError`
+  with `__cause__` = last `RecoverableError`; in `roots` (void) it is an ordinary exception.
+  After an error every further callback returns -1 at once. Ctrl+C: during the C call a
+  SIGINT handler only sets a flag; the next callback returns -1 and `KeyboardInterrupt` is
+  raised after the call (a user-installed Python handler is called instead, and the solve ends
+  with `IntegrationError(CALLBACK_STOP)`). It acts at the next callback, not inside a long user
+  function. Main thread only.
+- `solve_dae`: `y_roots`, `ydot_roots` have shape `(neq, nfound)` (like `y`), `root_directions`
+  `(nfound, nroots)`. With `t_eval` roots are not output points, except the last one with
+  `stop_at_root`. `first_step` is an absolute value there (sign from the direction); in
+  `DAESolver` it is signed like in C. With `initial_conditions`, `solve_dae` first calls
+  `correct_initial` (artificial step towards `t_eval[0]`, or `min(|tf-t0|, 1)`), and the
+  corrected values are the first point. `tolerances` are floats if given as scalars.
+- `daskr.DaskrError` subclasses `ValueError` as in the spec, hence so does `IntegrationError`
+  (questionable, see the report).
+- The solver in `solve_dae` runs with `max_steps` per call of `step`/`solve`; `TOO_MANY_STEPS`
+  stops with `success=False`.
+- Test helpers need scipy only in `tests/` (`solve_ivp` comparison).
 
 **2026-12-21 — phase 1 (Sonnet).** Scaffold done: `pyproject.toml`, `meson.build`,
 `subprojects/daskr.wrap` (v0.2.0), `.gitignore`, `AGENTS.md`, pre-commit, README stub,
@@ -143,7 +197,7 @@ s.close(); context manager; weakref.finalize for daskr_destroy
 ```
 `Output`: frozen dataclass `status: Status, t: float, y, ydot, roots: NDArray[int8] | None`
 (direction per root function, only for `ROOT_FOUND`).
-Errors: `DASKR_ILLEGAL_INPUT` -> `DaskrError` (subclass of `ValueError`) with `status`,
+Errors (superseded in phase 4, see Log): `DASKR_ILLEGAL_INPUT` -> `DaskrError` (subclass of `ValueError`) with `status`,
 `reason: IllegalReason`, `message` (from `daskr_message`); `DASKR_OUT_OF_MEMORY` ->
 `MemoryError`; `TOO_MANY_STEPS` and `TOO_MUCH_ACCURACY` are returned (continuable); other
 negative codes raise `IntegrationError(DaskrError)` with `t` where it stopped. A pending
