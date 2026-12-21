@@ -1,0 +1,68 @@
+name: Test Linux
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  test:
+    name: Ubuntu / ${{ matrix.python-version }} / ${{ matrix.resolution }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.15"]
+        resolution: ["lowest-direct", "highest"]
+        exclude:
+          - python-version: "3.15"
+            resolution: "lowest-direct" # only numpy>=2
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Fortran
+        uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: 14
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+
+      # `uv sync` builds the editable package in a temporary isolated environment, so the
+      # rebuild on import would fail; reinstall it without build isolation (it uses the
+      # build dependencies of the dev group, and does not change the resolved packages).
+      - name: Build package
+        run: |
+          uv sync --resolution ${{ matrix.resolution }}
+          uv pip install -ve . --no-build-isolation
+
+      # `--no-sync`: `uv run` would otherwise re-sync to uv.lock and undo `--resolution`.
+      - name: Run tests and collect coverage
+        run: |
+          uv run --no-sync pytest --cov -v --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
+          uv run --no-sync coverage report
+
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          verbose: false
+
+      - name: Upload test results to Codecov
+        if: ${{ matrix.python-version == '3.12' && !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
