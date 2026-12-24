@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 project adheres to [Semantic Versioning](https://semver.org/). Before 1.0.0 the API may still
 change.
 
-## [0.2.0] - unreleased
+## [0.2.0] - 2026-12-24
 
 Update to [daskr 0.3.0](https://github.com/HugoMVale/daskr/releases/tag/v0.3.0), with its new C interface. All function signatures are those of 0.1.0.
 
@@ -117,5 +117,5 @@ bundled in the wheels.
 - Wheels for Linux, macOS and Windows; documentation with a user guide and two example
   notebooks.
 
-[0.2.0]: https://github.com/HugoMVale/daskr-python/compare/v0.1.0...HEAD
+[0.2.0]: https://github.com/HugoMVale/daskr-python/releases/tag/v0.2.0
 [0.1.0]: https://github.com/HugoMVale/daskr-python/releases/tag/v0.1.0
