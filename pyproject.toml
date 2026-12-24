@@ -4,7 +4,8 @@ dynamic = ["version"]
 description = "Python bindings for DASKR, a solver of differential-algebraic equations."
 requires-python = ">= 3.12"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT AND BSD-3-Clause AND LGPL-2.1-or-later"
+license-files = ["LICENSE"]
 authors = [
     { name = "Hugo Vale", email = "57530119+HugoMVale@users.noreply.github.com" },
 ]
@@ -15,7 +16,6 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",

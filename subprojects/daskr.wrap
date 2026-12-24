@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/HugoMVale/daskr.git
 # Development version of daskr 0.3.0. To become: revision = v0.3.0
-revision = e9087f26e754d946d336b276470c17dd4f269302
+revision = 26501484e808e63d87ee1b08a4935fe35f01b304
 
 [provide]
 daskr = daskr_dep

@@ -26,6 +26,9 @@ def test_licenses_are_bundled():
     """Check that the licenses of the bundled code are installed with the package."""
     files = importlib.resources.files("daskr")
     assert (files / "LICENSE-DASKR").is_file()
+    text = (files / "LICENSE-SPARSKIT").read_text(encoding="utf-8")
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
+    assert "SPARSKIT" in (files / "NOTICE.md").read_text(encoding="utf-8")
     assert not (files / "LICENSE-BLAS").is_file()  # daskr contains no BLAS any more
 
 
