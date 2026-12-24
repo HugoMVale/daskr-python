@@ -8,7 +8,8 @@ change.
 
 ## [0.2.0] - unreleased
 
-Update to [daskr 0.3.0](https://github.com/HugoMVale/daskr/releases/tag/v0.3.0), with its new C interface. All function signatures are those of 0.1.0.
+Update to [daskr 0.3.0](https://github.com/HugoMVale/daskr/releases/tag/v0.3.0), with its new
+C interface. All function signatures are those of 0.1.0.
 
 ### Migration from 0.1.0
 
@@ -51,7 +52,8 @@ Update to [daskr 0.3.0](https://github.com/HugoMVale/daskr/releases/tag/v0.3.0),
 
 - The ILU preconditioner uses routines of SPARSKIT, which are under the LGPL, version 2.1 or
   later. The package now says so, and contains the licenses of all parts of the library
-  (`LICENSE`, `LICENSE-DASKR`, `LICENSE-SPARSKIT`) and a `NOTICE.md`. Version 0.1.0 has the same routines, but did not mention this license. The Python code stays under
+  (`LICENSE`, `LICENSE-DASKR`, `LICENSE-SPARSKIT`) and a `NOTICE.md`. Version
+  0.1.0 has the same routines, but did not mention this license. The Python code stays under
   the MIT license.
 
 ### Fixed
