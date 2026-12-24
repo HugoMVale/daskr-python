@@ -6,6 +6,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 project adheres to [Semantic Versioning](https://semver.org/). Before 1.0.0 the API may still
 change.
 
+## [0.2.0] - unreleased
+
+Update to daskr 0.3.0, with its new C interface. All function signatures are those of 0.1.0.
+
+### Migration from 0.1.0
+
+- **After a failure, call `restart`.** A failure is an `IntegrationError`, an exception from
+  one of your functions, or Ctrl+C. Until `restart`, the other calls that continue the
+  integration raise `IllegalInputError`. If you called `solve` again after such an error,
+  call `restart` first. Nothing changes after `TOO_MANY_STEPS` and `TOO_MUCH_ACCURACY`: call
+  again.
+- **`ILUPreconditioner` reserves more space:** `lenpfac=8` and `lenplufac=12` (both were 5).
+  The results do not change. To save memory, give the old values.
+- **If you test for `Status.CALLBACK_STOP`** to find out that the ILU preconditioner had too
+  little space, test for `Status.PRECONDITIONER_SPACE` now.
+- **With `Krylov`, step counts can change slightly**, and results by rounding errors. Do not
+  compare them exactly with those of 0.1.0. With `Dense` and `Banded`, nothing changes.
+
+### Added
+
+- `Status.PRECONDITIONER_SPACE` and `Status.ROOTS_FAILED`.
+- `IllegalReason.H0`, `LINEAR_SOLVER`, `AFTER_FAILURE` and `NOT_FINITE`.
+
+### Changed
+
+- After a failure, `solve`, `step`, `correct_initial`, and changes of `max_step` and
+  `max_order` are refused until `restart` (`IllegalReason.AFTER_FAILURE`).
+- NaN and infinite input is refused with an `IllegalInputError`. An infinite `tstop` is
+  allowed.
+- A NaN from `roots` ends the integration with `Status.ROOTS_FAILED`. It was reported as a
+  root.
+- An exception in `roots` stops the integration at once, without another call of `res`.
+- New defaults of `ILUPreconditioner`: `lenpfac=8`, `lenplufac=12`. With the old ones, a 3D
+  heat equation failed at the first step.
+- The package has no `LICENSE-BLAS` any more, because the library contains no BLAS code.
+
+### Fixed
+
+- A NaN from `res` or `jac` could give a solution of NaN that was reported as a success. Now
+  the solver tries a smaller step, and then fails with an `IntegrationError`.
+- `solve_dae` raised an `IllegalInputError`, and lost the solution, if a root was exactly at
+  the end of `t_span` or at a point of `t_eval`. If the root is at the end, `status` is now
+  `ROOT_FOUND`, and `success` is true.
+- `solve_dae` with `initial_conditions` was refused for some spans because of a rounding
+  error, for example `t_span=(0.3, 0.9)`.
+- `IntegrationError.__cause__` is the last `RecoverableError` also if the calculation of the
+  initial values or the preconditioner failed.
+- `DAESolver.t` is the point reached also after a failure, and does not change if `restart` is
+  refused.
+- The fixes of daskr 0.3.0: see its
+  [changelog](https://github.com/HugoMVale/daskr/blob/main/CHANGELOG.md). Several concern
+  roots near the start, and `tstop`.
+
 ## [0.1.0] - 2026-12-21
 
 First release: Python bindings to [daskr](https://github.com/HugoMVale/daskr) 0.2.0, a
@@ -43,4 +96,5 @@ bundled in the wheels.
 - Wheels for Linux, macOS and Windows; documentation with a user guide and two example
   notebooks.
 
+[0.2.0]: https://github.com/HugoMVale/daskr-python/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/HugoMVale/daskr-python/releases/tag/v0.1.0
