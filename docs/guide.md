@@ -106,6 +106,11 @@ late. Then increase them.
 `rtol` and `atol` are scalars or arrays of shape `(neq,)`. Use a vector `atol` when the
 components have very different scales.
 
+!!! note "Large `t`"
+    Prefer a time that begins near zero. The numbers near `t = 1.7e9` (seconds since 1970)
+    are 2.4e-7 apart, and the solver cannot take smaller steps. If the tolerances need them,
+    the integration fails with `Status.ERROR_TEST_FAILED`.
+
 ## Initial conditions
 
 The initial values `y0`, `ydot0` must be consistent: they must satisfy $G(t_0, y_0,
@@ -135,7 +140,7 @@ those without a zero); the integration continues after a root, unless `stop_at_r
 With `t_eval`, the integration ends at its last point, and later roots are not found. A root function must not return
 a NaN: that ends the integration with `Status.ROOTS_FAILED`. With `DAESolver.solve` or
 `step`, the status `Status.ROOT_FOUND` is returned and `Output.roots` holds the directions;
-call again to continue (with a later `tout`, if the root is exactly at `tout`).
+call again to continue.
 
 ## Step-by-step control
 

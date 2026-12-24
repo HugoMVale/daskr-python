@@ -27,7 +27,7 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
 ### Added
 
 - `Status.PRECONDITIONER_SPACE` and `Status.ROOTS_FAILED`.
-- `IllegalReason.H0`, `LINEAR_SOLVER`, `AFTER_FAILURE` and `NOT_FINITE`.
+- `IllegalReason.H0`, `LINEAR_SOLVER`, `AFTER_FAILURE`, `NOT_FINITE` and `ORDER_CHANGE`.
 
 ### Changed
 
@@ -37,6 +37,11 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
   finds it). An infinite `tstop` is allowed.
 - A NaN from `roots` ends the integration with `Status.ROOTS_FAILED`. It was reported as a
   root.
+- A change of `max_order` that the solver cannot make has the reason `ORDER_CHANGE`; it was
+  `MAX_ORDER`.
+- With a large `t0`, such as a Unix time, a step always advances `t`. If the tolerances need
+  smaller steps, the integration fails with `Status.ERROR_TEST_FAILED`; before, the same `t`
+  was returned several times, and the errors could be large.
 - An exception in `roots` stops the integration at once, without another call of `res`.
 - New defaults of `ILUPreconditioner`: `lenpfac=8`, `lenplufac=12`. With the old ones, a 3D
   heat equation failed at the first step.
@@ -47,8 +52,10 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
 - A NaN from `res` or `jac` could give a solution of NaN that was reported as a success. Now
   the solver tries a smaller step, and then fails with an `IntegrationError`.
 - `solve_dae` raised an `IllegalInputError`, and lost the solution, if a root was exactly at
-  the end of `t_span` or at a point of `t_eval`. If the root is at the end, `status` is now
-  `ROOT_FOUND`, and `success` is true.
+  the end of `t_span` or at a point of `t_eval`. `DAESolver.solve`, called again with the
+  same `tout`, was refused; now it returns `TOUT_REACHED` or `TSTOP_REACHED`.
+- After a root at a small `t`, the integration often ended with an `IllegalInputError`
+  (`ROOTS_TOO_CLOSE`), although there was only one simple root.
 - `solve_dae` with `initial_conditions` was refused for some spans because of a rounding
   error, for example `t_span=(0.3, 0.9)`.
 - `IntegrationError.__cause__` is the last `RecoverableError` also if the calculation of the
@@ -64,7 +71,7 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
 - Integers above `2**31 - 1` are refused. They were changed silently.
 - The fixes of daskr 0.3.0: see its
   [changelog](https://github.com/HugoMVale/daskr/blob/main/CHANGELOG.md). Several concern
-  roots near the start, and `tstop`.
+  other cases of roots near the start, and `tstop`.
 
 ## [0.1.0] - 2026-12-21
 
