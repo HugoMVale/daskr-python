@@ -299,6 +299,27 @@ def test_tolerance_warning_once_and_continue():
     assert result.success and result.t[-1] == 2.0
 
 
+def test_many_tolerance_increases_with_progress():
+    """Check that the integration goes on while `TOO_MUCH_ACCURACY` makes progress."""
+
+    def res(t, y, ydot):
+        return ydot - np.array([3.0 * y[1], -3.0 * y[0]])
+
+    with pytest.warns(daskr.ToleranceWarning):
+        result = daskr.solve_dae(
+            res, (0.0, 1.0), [1.0, 0.0], [0.0, -3.0], rtol=1e-15, atol=1e-15,
+            max_steps=5000, t_eval=[1.0],
+        )  # fmt: skip
+    assert result.success and result.t.tolist() == [1.0]
+    np.testing.assert_allclose(result.y[:, 0], [np.cos(3), -np.sin(3)], atol=1e-10)
+
+
+def test_scalar_initial_values():
+    """Check scalars for `y0` and `ydot0`, as `DAESolver` accepts them."""
+    result = daskr.solve_dae(decay_res, (0.0, 1.0), 1.0, -1.0)
+    assert result.success and result.y.shape == (1, result.t.size)
+
+
 def test_tolerance_warning_with_t_eval():
     """Check the warning when `t_eval` is given."""
     with pytest.warns(daskr.ToleranceWarning):

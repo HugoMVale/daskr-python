@@ -1,5 +1,6 @@
 """Tests of `DAESolver`."""
 
+import copy
 import gc
 import threading
 from typing import Any
@@ -427,6 +428,8 @@ def test_correct_initial_without_option():
         ({"max_step": True}, TypeError),
         ({"max_order": 2.5}, TypeError),
         ({"max_steps": 0}, ValueError),
+        ({"max_steps": 2**32 + 1}, ValueError),
+        ({"constraints": [2**32 + 1]}, ValueError),
         (
             {"jac": lambda t, y, yd, cj: [[1.0]], "linear_solver": daskr.Krylov()},
             ValueError,
@@ -611,6 +614,45 @@ def test_callbacks_are_kept_by_the_solver():
         solver.restart(0.0, u0, udot0)  # makes a new copy of the preconditioner
         gc.collect()
         assert solver.solve(1e-3).status == daskr.Status.TOUT_REACHED
+
+
+@pytest.mark.parametrize("how", ["copy", "del"])
+def test_no_use_after_the_finalizer(how):
+    """Check that a solver whose handle was released refuses all calls."""
+    results = []
+
+    def try_all(solver):
+        for call in (
+            lambda: solver.solve(2.0),
+            lambda: solver.statistics,
+            lambda: solver.message,
+        ):
+            with pytest.raises(ValueError, match="closed"):
+                call()
+            results.append(True)
+
+    if how == "copy":
+        solver = decay_solver()
+        other = copy.copy(solver)
+        del solver
+        gc.collect()
+        try_all(other)
+    else:
+
+        class Owner:
+            def __init__(self):
+                self.solver = daskr.DAESolver(self.res, 0.0, [1.0], [-1.0])
+
+            def res(self, t, y, ydot):
+                return ydot + y
+
+            def __del__(self):
+                try_all(self.solver)
+
+        owner = Owner()
+        del owner
+        gc.collect()
+    assert results == [True] * 3
 
 
 def test_garbage_collection():

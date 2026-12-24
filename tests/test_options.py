@@ -49,6 +49,7 @@ def test_ilu_defaults():
     [
         (lambda: daskr.Banded(-1, 0), ValueError),
         (lambda: daskr.Banded(1.5, 0), TypeError),
+        (lambda: daskr.Banded(2**32, 0), ValueError),
         (lambda: daskr.Banded(True, 0), TypeError),
         (lambda: daskr.BandedPreconditioner(0, -2), ValueError),
         (lambda: daskr.ILUPreconditioner(0, 1), ValueError),

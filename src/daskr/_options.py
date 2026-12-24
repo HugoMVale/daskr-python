@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
+_INT_MAX = 2**31 - 1  # the options are C `int`s
+
 
 def _check_int(name: str, value: object, minimum: int, *, none: bool = False) -> None:
     if value is None and none:
@@ -17,6 +19,8 @@ def _check_int(name: str, value: object, minimum: int, *, none: bool = False) ->
         raise TypeError(f"`{name}` must be an integer, but got {value!r}.")
     if value < minimum:
         raise ValueError(f"`{name}` must be >= {minimum}, but got {value}.")
+    if int(value) > _INT_MAX:
+        raise ValueError(f"`{name}` must be <= {_INT_MAX}, but got {value}.")
 
 
 def _check_float(name: str, value: object, *, none: bool = True, positive=False) -> None:

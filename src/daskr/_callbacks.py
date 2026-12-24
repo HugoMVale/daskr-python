@@ -128,13 +128,15 @@ class Bridge:
             if catch:
                 signal.signal(signal.SIGINT, previous)
 
-        if self.error is not None:
-            error, self.error = self.error, None
-            raise error
+        # The interrupt first: the error can be a consequence of it (a user function that
+        # calls another solver, whose integration was stopped)
+        error, self.error = self.error, None
         if self.interrupted:
             self.interrupted = False
             assert callable(previous)
             previous(signal.SIGINT, None)  # raises KeyboardInterrupt by default
+        if error is not None:
+            raise error
         return code
 
     def _on_sigint(self, signum: int, frame: Any) -> None:

@@ -21,6 +21,7 @@ from daskr._codes import (
 )
 from daskr._errors import IllegalInputError, IntegrationError
 from daskr._options import (
+    _INT_MAX,
     Banded,
     BandedPreconditioner,
     Dense,
@@ -44,6 +45,9 @@ _RECOVERABLE = (
 @dataclass(frozen=True)
 class Statistics:
     """Counters, step sizes and orders of the integration since the last start.
+
+    The counters begin again after the calculation of the initial values, which is
+    therefore not included.
 
     The name of the member of `daskr_statistics` is given for each field.
 
@@ -118,8 +122,9 @@ class Output:
     y, ydot : ndarray of shape (neq,)
         Solution and its derivative at `t`; new arrays owned by the caller.
     roots : ndarray of int8, shape (nroots,), or None
-        After `ROOT_FOUND`: for each root function, 1 if it has a zero and increases,
-        -1 if it has a zero and decreases, 0 if it has no zero. `None` otherwise.
+        After `ROOT_FOUND`: for each root function, 1 if it has a zero and increases in
+        the direction of integration, -1 if it has a zero and decreases, 0 if it has no
+        zero. `None` otherwise.
     """
 
     status: Status
@@ -150,6 +155,8 @@ def _flags(name: str, value: ArrayLike, size: int) -> NDArray[np.int32]:
         array.dtype.kind == "f" and np.all(array == np.round(array))
     ):
         raise TypeError(f"`{name}` must be an array of integers or booleans.")
+    if np.any(np.abs(array.astype(np.float64)) > _INT_MAX):
+        raise ValueError(f"`{name}` has a value out of range.")
     return array.astype(np.int32)
 
 
@@ -232,6 +239,8 @@ def _check_int(name: str, value: Any, minimum: int) -> None:
         raise TypeError(f"`{name}` must be an integer, but got {value!r}.")
     if value < minimum:
         raise ValueError(f"`{name}` must be >= {minimum}, but got {value}.")
+    if value > _INT_MAX:
+        raise ValueError(f"`{name}` must be <= {_INT_MAX}, but got {value}.")
 
 
 def _check_real(name: str, value: float | None, *, sign: bool = False) -> float:
@@ -489,6 +498,8 @@ class DAESolver:
         # with the callback objects, whose addresses the handle has. It must not refer to
         # the bridge: a user function that refers to the solver would keep it alive.
         self._finalizer = weakref.finalize(self, library.daskr_destroy, handle)
+        # At exit, the system frees the memory; a daemon thread can still use the handle
+        self._finalizer.atexit = False
         try:
             with _native_linear_solver(library, linear_solver, self._bridge) as native:
                 code = library.daskr_initialize(
@@ -529,7 +540,9 @@ class DAESolver:
         of another thread, or of the same thread (a callback that calls the solver).
         The C library refuses every call on a running handle, the getters included.
         """
-        if self._closed:
+        # The finalizer can have run although this object is still in use: in a `__del__`
+        # of a reference cycle, or in a copy of the solver (which has the same handle)
+        if self._closed or not self._finalizer.alive:
             raise ValueError("The solver is closed.")
         if not self._lock.acquire(blocking=False):
             raise RuntimeError(
@@ -767,7 +780,12 @@ class DAESolver:
 
     @property
     def max_order(self) -> int:
-        """Maximum order of the method; it can be changed between calls."""
+        """Maximum order of the method; it can be changed between calls.
+
+        It cannot be lower than the order of the next step (`statistics.next_order`), nor
+        higher than the value given to the constructor (3 is always possible for `Dense` and
+        `Banded`).
+        """
         return self._max_order
 
     @max_order.setter
