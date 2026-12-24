@@ -36,19 +36,22 @@ custom_target(
   install_dir: pkg_dir,
 )
 
-# The license of DASKR requires that it accompanies binary distributions
-custom_target(
-  'license_daskr',
-  command: [
-    python,
-    copy_file,
-    meson.project_source_root() / 'subprojects' / 'daskr' / 'original' / 'LICENSE',
-    '@OUTPUT@',
-  ],
-  output: 'LICENSE-DASKR',
-  install: true,
-  install_dir: pkg_dir,
-)
+# Licenses of the code compiled into the library. The licenses of DASKR and SPARSKIT (LGPL)
+# require that they, and a notice, accompany binary distributions.
+subproject_dir = meson.project_source_root() / 'subprojects' / 'daskr'
+foreach license : [
+  ['LICENSE-DASKR', subproject_dir / 'original' / 'LICENSE'],
+  ['LICENSE-SPARSKIT', subproject_dir / 'LICENSE-SPARSKIT'],
+  ['NOTICE.md', subproject_dir / 'NOTICE.md'],
+]
+  custom_target(
+    license[0].to_lower().underscorify(),
+    command: [python, copy_file, license[1], '@OUTPUT@'],
+    output: license[0],
+    install: true,
+    install_dir: pkg_dir,
+  )
+endforeach
 
 python.install_sources(
   [
