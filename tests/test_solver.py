@@ -129,8 +129,9 @@ def test_first_step_and_max_step_and_max_order():
         assert solver.statistics.last_order <= 2
         solver.max_step = None
         assert solver.max_step is None
-        with pytest.raises(daskr.IllegalInputError, match="order"):
+        with pytest.raises(daskr.IllegalInputError, match="order") as refused:
             solver.max_order = 1  # below the order of the next step
+        assert refused.value.reason == daskr.IllegalReason.ORDER_CHANGE
         solver.restart(0.0, [1.0], [-1.0])
         solver.max_order = 1
         assert solver.max_order == 1
@@ -231,6 +232,20 @@ def test_roots_of_robertson():
             tout *= 10
         assert out.y.sum() == pytest.approx(1.0, abs=1e-6)
     assert found == [(0, 1), (0, -1), (-1, 0)]  # y2 up, y2 down, y1 down
+
+
+def test_root_exactly_at_tout():
+    """Check that the same call again returns that `tout`, or `tstop`, is reached."""
+    for tstop, status in (
+        (None, daskr.Status.TOUT_REACHED),
+        (1.0, daskr.Status.TSTOP_REACHED),
+    ):
+        with decay_solver(roots=lambda t, y, ydot: [t - 1.0]) as solver:
+            out = solver.solve(1.0, tstop)
+            assert (out.status, out.t) == (daskr.Status.ROOT_FOUND, 1.0)
+            out = solver.solve(1.0, tstop)
+            assert (out.status, out.t) == (status, 1.0)
+            assert solver.solve(2.0).status == daskr.Status.TOUT_REACHED
 
 
 def test_roots_must_return_an_array():

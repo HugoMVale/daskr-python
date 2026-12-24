@@ -37,8 +37,8 @@ class Result:
         direction of integration, -1 for those that decrease, 0 for those without a zero.
     status : Status
         Last status of the solver: `TSTOP_REACHED` or `TOUT_REACHED` (the end was
-        reached), `ROOT_FOUND` (with `stop_at_root`, or if a root is at the end),
-        `TOO_MANY_STEPS`, or the negative code of an `IntegrationError`.
+        reached), `ROOT_FOUND` (with `stop_at_root`), `TOO_MANY_STEPS`, or the negative
+        code of an `IntegrationError`.
     message : str
         Description of the last status.
     success : bool
@@ -256,12 +256,11 @@ def solve_dae(
                             y_list.append(out.y)
                             ydot_list.append(out.ydot)
                         break
-                    # A root can be exactly at `tout`: then `tout` is reached, too, and
-                    # the library refuses another call with it (`tout = t`)
-                    reached = status in (Status.TOUT_REACHED, Status.TSTOP_REACHED) or (
-                        status == Status.ROOT_FOUND and out.t == tout
+                    reached = status in (Status.TOUT_REACHED, Status.TSTOP_REACHED)
+                    # After a root exactly at `tout`, the next call returns the same point
+                    record = (points is None or reached) and not (
+                        t_list and out.t == t_list[-1]
                     )
-                    record = points is None or reached
                     if status == Status.ROOT_FOUND:
                         assert out.roots is not None
                         t_roots.append(out.t)

@@ -168,11 +168,41 @@ def test_initial_conditions_never_beyond_the_end(t_span):
 def test_root_exactly_at_the_end(t_eval):
     """Check a root at `tf`: the end is reached, and nothing is lost."""
     result = decay(t_eval=t_eval, roots=lambda t, y, ydot: [t - 2.0])
-    assert result.success and result.status == daskr.Status.ROOT_FOUND
+    assert result.success and result.status == daskr.Status.TSTOP_REACHED
     assert result.t[-1] == 2.0 and np.sum(result.t == 2.0) == 1
     assert result.t_roots.tolist() == [2.0]
     if t_eval is not None:
         assert result.t.tolist() == t_eval
+
+
+def test_stop_at_a_root_exactly_at_the_end():
+    """Check that the last point is given once."""
+    for t_eval in (None, [1.0, 2.0]):
+        result = decay(
+            t_eval=t_eval, roots=lambda t, y, ydot: [t - 2.0], stop_at_root=True
+        )
+        assert result.success and result.status == daskr.Status.ROOT_FOUND
+        assert result.t[-1] == 2.0 and np.sum(result.t == 2.0) == 1
+
+
+@pytest.mark.parametrize("level", [1 - 1e-7, 1 - 1e-5, 0.9998, 0.99])
+def test_root_near_the_start(level):
+    """Check that the integration goes on after a simple root at a small `t`."""
+    result = decay(roots=lambda t, y, ydot: [y[0] - level])
+    assert result.success and result.t[-1] == 2.0
+    np.testing.assert_allclose(result.t_roots, [-np.log(level)], rtol=1e-2)
+    assert result.root_directions.tolist() == [[-1]]
+
+
+def test_no_repeated_points_for_a_large_t0():
+    """Check that each step advances `t`, also if the numbers around it are far apart."""
+    t0 = 1.7e9
+    result = daskr.solve_dae(
+        lambda t, y, ydot: ydot + y - 1.0, (t0, t0 + 10.0), [0.0], [1.0], atol=1e-5,
+        rtol=1e-5,
+    )  # fmt: skip
+    assert result.success
+    assert np.all(np.diff(result.t) > 0)
 
 
 def test_root_exactly_at_a_point_of_t_eval():

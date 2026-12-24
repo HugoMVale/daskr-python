@@ -784,7 +784,7 @@ class DAESolver:
 
         It cannot be lower than the order of the next step (`statistics.next_order`), nor
         higher than the value given to the constructor. For `Dense` and `Banded`, 3 is
-        always possible.
+        always possible. Otherwise, the reason is `IllegalReason.ORDER_CHANGE`.
         """
         return self._max_order
 
