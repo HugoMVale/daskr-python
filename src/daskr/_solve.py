@@ -13,7 +13,8 @@ from daskr._errors import IntegrationError, ToleranceWarning
 from daskr._options import Banded, Dense, InitialConditionOptions, Krylov
 from daskr._solver import DAESolver, Statistics
 
-# Consecutive returns of `TOO_MUCH_ACCURACY` (each increases the tolerances) allowed
+# Consecutive returns of `TOO_MUCH_ACCURACY` allowed at the same `t` (each increases the
+# tolerances)
 _MAX_TOLERANCE_INCREASES = 50
 
 
@@ -32,8 +33,8 @@ class Result:
     y_roots, ydot_roots : ndarray, shape (neq, nfound)
         Solution and derivative at the roots.
     root_directions : ndarray of int8, shape (nfound, nroots)
-        At each root found: 1 for the root functions that have a zero and increase, -1 for
-        those that decrease, 0 for those that have no zero.
+        At each root found: 1 for the root functions that have a zero and increase in the
+        direction of integration, -1 for those that decrease, 0 for those without a zero.
     status : Status
         Last status of the solver: `TSTOP_REACHED` or `TOUT_REACHED` (the end was
         reached), `ROOT_FOUND` (with `stop_at_root`), `TOO_MANY_STEPS`, or the negative
@@ -41,10 +42,11 @@ class Result:
     message : str
         Description of the last status.
     success : bool
-        True if the integration reached the end (or a root with `stop_at_root`). If False,
-        the solution up to the last point reached is kept.
+        True if the integration reached the end, which is the last point of `t_eval` if it
+        is given (or a root with `stop_at_root`). If False, the solution up to the last
+        point reached is kept.
     stats : Statistics
-        Counters of the integration.
+        Counters of the integration (without the calculation of the initial values).
     """
 
     t: NDArray[np.float64]
@@ -112,12 +114,14 @@ def solve_dae(
     y0, ydot0 : array_like, shape (neq,)
         Initial values of the solution and its derivative; they must be consistent, or be
         made so with `initial_conditions`. The corrected values are the first point of the
-        result. They are computed for an artificial step towards the first point of
-        `t_eval`, or, by default, of size `min(|tf - t0|, 1)`; for a problem with another
-        time scale, give `t_eval`, or correct them with `DAESolver.correct_initial`.
+        result, unless `t_eval` begins after `t0`. They are computed for an artificial
+        step towards the first point of `t_eval`, or, by default, of size
+        `min(|tf - t0|, 1)`; for a problem with another time scale, give `t_eval`, or
+        correct them with `DAESolver.correct_initial`.
     t_eval : array_like, optional
         Points where the solution is wanted, strictly monotonic in the direction of
-        `t_span` and inside it (interpolated). By default, the solution is given at every
+        `t_span` and inside it (interpolated). The integration ends at the last of them,
+        and roots after it are not searched. By default, the solution is given at every
         internal step of the solver.
     stop_at_root : bool, default False
         Stop at the first root found (which is then the last point of the solution);
@@ -197,19 +201,20 @@ def solve_dae(
         nonnegative=nonnegative, max_step=max_step, first_step=first_step,
         max_order=max_order, max_steps=max_steps, ic_options=ic_options,
     ) as solver:  # fmt: skip
-        y_start = np.array(y0, dtype=np.float64)
-        ydot_start = np.array(ydot0, dtype=np.float64)
+        y_start = np.array(y0, dtype=np.float64, ndmin=1)
+        ydot_start = np.array(ydot0, dtype=np.float64, ndmin=1)
         targets = [tf] if points is None else [float(p) for p in points if p != t0]
         status = Status.TOUT_REACHED
         try:
             if initial_conditions is not None:
-                # `tout` only gives the direction and the scale of the artificial step
-                scale = min(abs(tf - t0), 1.0)
-                tout_ic = (
-                    targets[0]
-                    if points is not None and targets
-                    else t0 + direction * scale
-                )
+                # `tout` only gives the direction and the scale of the artificial step. It
+                # must not pass `tf`, not even by a rounding error.
+                if points is not None and targets:
+                    tout_ic = targets[0]
+                elif abs(tf - t0) <= 1.0:
+                    tout_ic = tf
+                else:
+                    tout_ic = t0 + direction
                 corrected = solver.correct_initial(tout_ic, tf)
                 y_start, ydot_start = corrected.y, corrected.ydot
             if points is None or points[0] == t0:
@@ -222,6 +227,7 @@ def solve_dae(
             for tout in targets:
                 increases = 0
                 while not stop:
+                    t_before = solver.t
                     out = advance(tout, tf)
                     status = out.status
                     if status == Status.TOO_MUCH_ACCURACY:
@@ -235,7 +241,7 @@ def solve_dae(
                                 ToleranceWarning,
                                 stacklevel=2,
                             )
-                        increases += 1
+                        increases = 1 if out.t != t_before else increases + 1
                         if increases > _MAX_TOLERANCE_INCREASES:
                             success = False
                             stop = True
@@ -250,7 +256,11 @@ def solve_dae(
                             y_list.append(out.y)
                             ydot_list.append(out.ydot)
                         break
-                    record = points is None or status != Status.ROOT_FOUND
+                    reached = status in (Status.TOUT_REACHED, Status.TSTOP_REACHED)
+                    # After a root exactly at `tout`, the next call returns the same point
+                    record = (points is None or reached) and not (
+                        t_list and out.t == t_list[-1]
+                    )
                     if status == Status.ROOT_FOUND:
                         assert out.roots is not None
                         t_roots.append(out.t)
@@ -263,7 +273,7 @@ def solve_dae(
                         t_list.append(out.t)
                         y_list.append(out.y)
                         ydot_list.append(out.ydot)
-                    if status in (Status.TOUT_REACHED, Status.TSTOP_REACHED):
+                    if reached:
                         break
                 if stop:
                     break

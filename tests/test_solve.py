@@ -154,6 +154,65 @@ def test_arguments_are_validated():
         decay(rtol=-1.0)
 
 
+@pytest.mark.parametrize("t_span", [(0.1, 0.7), (0.7, 0.1), (0.3, 0.9), (0.0, 1.0)])
+def test_initial_conditions_never_beyond_the_end(t_span):
+    """Check spans for which `t0 + (tf - t0)` is not `tf`: `tstop` is not passed."""
+    result = daskr.solve_dae(
+        decay_res, t_span, [5.0], [-1.0], initial_conditions="y", rtol=1e-8, atol=1e-10
+    )
+    assert result.success and result.t[-1] == t_span[1]
+    np.testing.assert_allclose(result.y[0], np.exp(t_span[0] - result.t), rtol=1e-5)
+
+
+@pytest.mark.parametrize("t_eval", [None, [1.0, 2.0]])
+def test_root_exactly_at_the_end(t_eval):
+    """Check a root at `tf`: the end is reached, and nothing is lost."""
+    result = decay(t_eval=t_eval, roots=lambda t, y, ydot: [t - 2.0])
+    assert result.success and result.status == daskr.Status.TSTOP_REACHED
+    assert result.t[-1] == 2.0 and np.sum(result.t == 2.0) == 1
+    assert result.t_roots.tolist() == [2.0]
+    if t_eval is not None:
+        assert result.t.tolist() == t_eval
+
+
+def test_stop_at_a_root_exactly_at_the_end():
+    """Check that the last point is given once."""
+    for t_eval in (None, [1.0, 2.0]):
+        result = decay(
+            t_eval=t_eval, roots=lambda t, y, ydot: [t - 2.0], stop_at_root=True
+        )
+        assert result.success and result.status == daskr.Status.ROOT_FOUND
+        assert result.t[-1] == 2.0 and np.sum(result.t == 2.0) == 1
+
+
+@pytest.mark.parametrize("level", [1 - 1e-7, 1 - 1e-5, 0.9998, 0.99])
+def test_root_near_the_start(level):
+    """Check that the integration goes on after a simple root at a small `t`."""
+    result = decay(roots=lambda t, y, ydot: [y[0] - level])
+    assert result.success and result.t[-1] == 2.0
+    np.testing.assert_allclose(result.t_roots, [-np.log(level)], rtol=1e-2)
+    assert result.root_directions.tolist() == [[-1]]
+
+
+def test_no_repeated_points_for_a_large_t0():
+    """Check that each step advances `t`, also if the numbers around it are far apart."""
+    t0 = 1.7e9
+    result = daskr.solve_dae(
+        lambda t, y, ydot: ydot + y - 1.0, (t0, t0 + 10.0), [0.0], [1.0], atol=1e-5,
+        rtol=1e-5,
+    )  # fmt: skip
+    assert result.success
+    assert np.all(np.diff(result.t) > 0)
+
+
+def test_root_exactly_at_a_point_of_t_eval():
+    """Check a root at a point of `t_eval`: it is a point of both outputs."""
+    result = decay(t_eval=[0.5, 1.0, 2.0], roots=lambda t, y, ydot: [t - 1.0])
+    assert result.success and result.status == daskr.Status.TSTOP_REACHED
+    assert result.t.tolist() == [0.5, 1.0, 2.0]
+    assert result.t_roots.tolist() == [1.0]
+
+
 # --- Robertson ---
 
 
@@ -237,6 +296,15 @@ def test_integration_error_keeps_the_partial_solution():
         assert result.message and result.y.shape == (1, result.t.size)
 
 
+def test_nan_in_the_roots_keeps_the_partial_solution():
+    """Check a root function that becomes a NaN."""
+    result = decay(roots=lambda t, y, ydot: [1.0 if t < 1.0 else np.nan])
+    assert not result.success
+    assert result.status == daskr.Status.ROOTS_FAILED
+    assert result.t.size > 2 and result.t[-1] < 2.0
+    assert np.all(np.isfinite(result.y))
+
+
 def test_failure_in_the_initial_conditions():
     """Check an integration error before the first point."""
 
@@ -259,6 +327,27 @@ def test_tolerance_warning_once_and_continue():
     assert "increased" in str(tolerance[0].message)
     assert tolerance[0].filename == __file__  # points at the caller
     assert result.success and result.t[-1] == 2.0
+
+
+def test_many_tolerance_increases_with_progress():
+    """Check that the integration goes on while `TOO_MUCH_ACCURACY` makes progress."""
+
+    def res(t, y, ydot):
+        return ydot - np.array([3.0 * y[1], -3.0 * y[0]])
+
+    with pytest.warns(daskr.ToleranceWarning):
+        result = daskr.solve_dae(
+            res, (0.0, 1.0), [1.0, 0.0], [0.0, -3.0], rtol=1e-15, atol=1e-15,
+            max_steps=5000, t_eval=[1.0],
+        )  # fmt: skip
+    assert result.success and result.t.tolist() == [1.0]
+    np.testing.assert_allclose(result.y[:, 0], [np.cos(3), -np.sin(3)], atol=1e-10)
+
+
+def test_scalar_initial_values():
+    """Check scalars for `y0` and `ydot0`, as `DAESolver` accepts them."""
+    result = daskr.solve_dae(decay_res, (0.0, 1.0), 1.0, -1.0)
+    assert result.success and result.y.shape == (1, result.t.size)
 
 
 def test_tolerance_warning_with_t_eval():

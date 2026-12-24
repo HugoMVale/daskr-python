@@ -1,11 +1,11 @@
 # daskr-python — plan
 
 Python bindings for the Fortran library [daskr](https://github.com/HugoMVale/daskr) (DAE
-solver, `G(t, y, ydot) = 0`), through its C API (`c/include/daskr/daskr.h`, ABI version 1)
+solver, `G(t, y, ydot) = 0`), through its C API (`c/include/daskr/daskr.h`, ABI version 2)
 and `ctypes`, packaged with meson-python. Model project: `~/projects/hompack-python`.
 
-Local copy of the library: `~/projects/daskr` (tag `v0.2.0`). Read `c/README.md` and
-`c/include/daskr/daskr.h` there: they are the contract.
+Read `c/README.md` and `c/include/daskr/daskr.h` of the version of daskr that
+`subprojects/daskr.wrap` names: they are the contract.
 
 ## Status
 
@@ -22,7 +22,25 @@ Phases 3a and 3b run in parallel, after phase 2. Each phase ends with its log en
 ### Log
 
 Newest first. What the next phase needs to know; deviations from this plan, with the reason.
+The parts below the log describe version 0.1.0; where they differ, the log is right.
 
+- 2026-12-24: update to the C API of daskr 0.3.0 (ABI version 2). `_native.py` declares only
+  the functions that the package uses; `tests/test_native.py` compares the declarations with
+  the header (members, functions, codes) and the layout with a C compiler. The linear solver
+  and the preconditioner are native objects, which `_solver._native_linear_solver` creates
+  for `daskr_initialize` and releases right after it. `Bridge` holds the callback objects as
+  long as the solver lives; the finalizer releases the handle first, and must not refer to
+  the bridge (a user function that refers to its solver would keep it alive). `roots` returns
+  a status, so its exceptions stop at once. After a failure, the library refuses all calls
+  but `restart` and the getters; the binding replaces the message by one that names
+  `restart`. Kept: the signatures of `UserPreconditioner`, although the C functions receive a
+  structure now. New defaults of `ILUPreconditioner`: `lenpfac=8`, `lenplufac=12` (with 5
+  and 5, a 3D grid fails). The step counts of the direct methods are those of 0.1.0; those of
+  `Krylov` differ within the scatter that a perturbation of 2e-16 of `y0` causes.
+  Pinned to the tag `v0.3.0`: daskr fixed the points that the first round found (roots near the start,
+  a root exactly at `tout`, repeated `t`, two messages). So `solve_dae` just calls again after
+  a root at `tout`, and does not record the same point twice. The package contains the
+  licenses of all parts of the library; `cibw-scripts/check_licenses.py` checks them in CI.
 - 2026-12-21: phase 4 (review) done. Fixed: a per-solver lock (`RuntimeError` for a
   re-entrant call from a callback, a second thread, or `close` while running; the getters
   too, as the C library refuses every call on a running handle); exception hierarchy

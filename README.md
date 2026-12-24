@@ -65,3 +65,18 @@ See the [documentation](https://hugomvale.github.io/daskr-python/) for the user 
 examples (Robertson's problem with roots; a heat equation with Krylov methods and
 preconditioners) and the API reference.
 
+## License
+
+The Python code is under the [MIT license](LICENSE). The package also contains the compiled
+library [daskr](https://github.com/HugoMVale/daskr), whose parts have these licenses:
+
+- daskr itself: the MIT license, `LICENSE` in the package.
+- DASKR (University of California): a BSD-type license, `LICENSE-DASKR` in the package.
+- SPARSKIT, by Yousef Saad (University of Minnesota), which the ILU preconditioner uses: LGPL,
+  version 2.1 or later, `LICENSE-SPARSKIT` in the package.
+
+`NOTICE.md` in the package has the details, and says what to do if you distribute a program
+with it. The source code is in the repository of daskr, at the version that
+[`subprojects/daskr.wrap`](https://github.com/HugoMVale/daskr-python/blob/main/subprojects/daskr.wrap)
+names, and in the source distribution (sdist) of this package. The library is a separate file,
+which you can replace by a modified one.

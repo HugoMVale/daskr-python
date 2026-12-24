@@ -10,18 +10,123 @@ import importlib.resources
 import os
 import shutil
 import sys
-from ctypes import POINTER, c_char_p, c_double, c_int, c_void_p
+from ctypes import POINTER, c_char_p, c_double, c_int, c_int64, c_size_t, c_void_p
 from pathlib import Path
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 """Version of the C ABI mirrored by the `ctypes` declarations of this package."""
 
 MESSAGE_LEN = 160
 """`DASKR_MESSAGE_LEN`: maximum length of `daskr_message`."""
 
-# --- callbacks ---
+# --- structures of the options and results ---
 
 _dbl_p = POINTER(c_double)
+_int_p = POINTER(c_int)
+
+
+class Config(ctypes.Structure):
+    """`daskr_config`."""
+
+    _fields_ = [
+        ("size", c_size_t),
+        ("ntol", c_int),
+        ("rtol", _dbl_p),
+        ("atol", _dbl_p),
+        ("hmax", c_double),
+        ("h0", c_double),
+        ("max_order", c_int),
+        ("max_steps", c_int),
+        ("nonnegative", c_int),
+        ("constraints", _int_p),
+        ("initial_conditions", c_int),
+        ("algebraic", _int_p),
+        ("exclude_algebraic", c_int),
+        ("initial_max_iterations", c_int),
+        ("initial_max_jacobians", c_int),
+        ("initial_max_h", c_int),
+        ("initial_line_search", c_int),
+        ("initial_newton_factor", c_double),
+        ("initial_step_tolerance", c_double),
+    ]
+
+
+class KrylovOptions(ctypes.Structure):
+    """`daskr_krylov_options`."""
+
+    _fields_ = [
+        ("max_dimension", c_int),
+        ("orthogonalization", c_int),
+        ("max_restarts", c_int),
+        ("tolerance", c_double),
+    ]
+
+
+class ILUOptions(ctypes.Structure):
+    """`daskr_ilu_options`."""
+
+    _fields_ = [
+        ("ml", c_int),
+        ("mu", c_int),
+        ("lenpfac", c_int),
+        ("lenplufac", c_int),
+        ("method", c_int),
+        ("lfil", c_int),
+        ("reorder", c_int),
+        ("row_norm", c_int),
+        ("norm_type", c_int),
+        ("scale_columns", c_int),
+        ("tolilut", c_double),
+        ("permtol", c_double),
+    ]
+
+
+class Statistics(ctypes.Structure):
+    """`daskr_statistics`."""
+
+    _fields_ = [
+        ("nst", c_int64),
+        ("nre", c_int64),
+        ("nje", c_int64),
+        ("netf", c_int64),
+        ("ncfn", c_int64),
+        ("ncfl", c_int64),
+        ("nni", c_int64),
+        ("nli", c_int64),
+        ("nps", c_int64),
+        ("nrte", c_int64),
+        ("nre_precond", c_int64),
+        ("h_last", c_double),
+        ("h_next", c_double),
+        ("tn", c_double),
+        ("order_last", c_int),
+        ("order_next", c_int),
+    ]
+
+
+class NewtonSystem(ctypes.Structure):
+    """`daskr_newton_system`: what the functions of a preconditioner receive."""
+
+    _fields_ = [
+        ("neq", c_int),
+        ("t", c_double),
+        ("cj", c_double),
+        ("h", c_double),
+        ("tolerance", c_double),
+        ("y", _dbl_p),
+        ("ydot", _dbl_p),
+        ("residual", _dbl_p),
+        ("weights", _dbl_p),
+        ("data", c_void_p),
+        ("iterations", c_int),
+        ("preconditioner_solves", c_int),
+        ("internal", c_void_p),
+    ]
+
+
+# --- callbacks ---
+
+# An instance without argument, such as `JAC_FN()`, is a NULL pointer.
 
 RES_FN = ctypes.CFUNCTYPE(
     c_int, c_int, c_double, _dbl_p, _dbl_p, c_double, _dbl_p, c_void_p
@@ -33,121 +138,77 @@ JAC_FN = ctypes.CFUNCTYPE(
 )
 """`int jac(neq, t, y, ydot, cj, ldpd, pd, data)`."""
 
-PSETUP_FN = ctypes.CFUNCTYPE(
-    c_int, c_int, c_double, _dbl_p, _dbl_p, _dbl_p, _dbl_p, c_double, c_double, c_void_p
-)
-"""`int psetup(neq, t, y, ydot, savr, rwt, h, cj, data)`."""
-
-PSOLVE_FN = ctypes.CFUNCTYPE(
-    c_int, c_int, c_double, _dbl_p, _dbl_p, _dbl_p, _dbl_p, c_double, c_double, _dbl_p,
-    c_void_p,
-)  # fmt: skip
-"""`int psolve(neq, t, y, ydot, savr, rwt, cj, epslin, b, data)`."""
-
 ROOTS_FN = ctypes.CFUNCTYPE(
-    None, c_int, c_double, _dbl_p, _dbl_p, c_int, _dbl_p, c_void_p
+    c_int, c_int, c_double, _dbl_p, _dbl_p, c_int, _dbl_p, c_void_p
 )
-"""`void roots(neq, t, y, ydot, nroots, rval, data)`."""
+"""`int roots(neq, t, y, ydot, nroots, rval, data)`."""
+
+INITIALIZE_FN = ctypes.CFUNCTYPE(c_int, c_int, c_void_p, POINTER(c_void_p))
+"""`int initialize(neq, data, memory)` of a preconditioner."""
+
+SETUP_FN = ctypes.CFUNCTYPE(c_int, POINTER(NewtonSystem), c_void_p)
+"""`int setup(system, memory)` of a preconditioner."""
+
+SOLVE_FN = ctypes.CFUNCTYPE(c_int, POINTER(NewtonSystem), _dbl_p, c_void_p)
+"""`int solve(system, b, memory)` of a preconditioner."""
+
+DESTROY_FN = ctypes.CFUNCTYPE(None, c_void_p)
+"""`void destroy(memory)` of a preconditioner."""
 
 
-# --- structures ---
-
-
-class Callbacks(ctypes.Structure):
-    """`daskr_callbacks`."""
-
-    _fields_ = [
-        ("res", RES_FN),
-        ("jac", JAC_FN),
-        ("psetup", PSETUP_FN),
-        ("psolve", PSOLVE_FN),
-        ("roots", ROOTS_FN),
-    ]
-
-
-class Config(ctypes.Structure):
-    """`daskr_config`."""
+class PreconditionerFunctions(ctypes.Structure):
+    """`daskr_user_preconditioner_functions`."""
 
     _fields_ = [
-        ("ntol", c_int),
-        ("rtol", _dbl_p),
-        ("atol", _dbl_p),
-        ("linear_solver", c_int),
-        ("ml", c_int),
-        ("mu", c_int),
-        ("hmax", c_double),
-        ("h0", c_double),
-        ("max_order", c_int),
-        ("max_steps", c_int),
-        ("nonnegative", c_int),
-        ("constraints", POINTER(c_int)),
-        ("initial_conditions", c_int),
-        ("algebraic", POINTER(c_int)),
-        ("exclude_algebraic", c_int),
-        ("initial_max_iterations", c_int),
-        ("initial_max_jacobians", c_int),
-        ("initial_max_h", c_int),
-        ("initial_line_search", c_int),
-        ("initial_newton_factor", c_double),
-        ("initial_step_tolerance", c_double),
-        ("krylov_max_dimension", c_int),
-        ("krylov_orthogonalization", c_int),
-        ("krylov_max_restarts", c_int),
-        ("krylov_tolerance", c_double),
-        ("preconditioner", c_int),
-        ("precond_ml", c_int),
-        ("precond_mu", c_int),
-        ("ilu_method", c_int),
-        ("ilu_lenpfac", c_int),
-        ("ilu_lenplufac", c_int),
-        ("ilu_lfil", c_int),
-        ("ilu_reorder", c_int),
-        ("ilu_row_norm", c_int),
-        ("ilu_norm_type", c_int),
-        ("ilu_scale_columns", c_int),
-        ("ilu_tolilut", c_double),
-        ("ilu_permtol", c_double),
-    ]
-
-
-class Statistics(ctypes.Structure):
-    """`daskr_statistics`."""
-
-    _fields_ = [
-        ("nst", c_int),
-        ("nre", c_int),
-        ("nje", c_int),
-        ("netf", c_int),
-        ("ncfn", c_int),
-        ("ncfl", c_int),
-        ("nni", c_int),
-        ("nli", c_int),
-        ("nps", c_int),
-        ("nrte", c_int),
-        ("nre_precond", c_int),
-        ("h_last", c_double),
-        ("h_next", c_double),
-        ("tn", c_double),
-        ("order_last", c_int),
-        ("order_next", c_int),
+        ("initialize", INITIALIZE_FN),
+        ("setup", SETUP_FN),
+        ("solve", SOLVE_FN),
+        ("destroy", DESTROY_FN),
     ]
 
 
 # --- library ---
 
-_int_p = POINTER(c_int)
-_solver_p = c_void_p  # `daskr_solver *`, opaque
+# Opaque pointers
+_solver_p = c_void_p  # `daskr_solver *`
+_linear_solver_p = c_void_p  # `daskr_linear_solver *`
+_preconditioner_p = c_void_p  # `daskr_preconditioner *`
 
-# name -> (restype, argtypes); the 16 functions of `daskr.h`
+# name -> (restype, argtypes): the functions of `daskr.h` that the package uses
 _SIGNATURES: dict[str, tuple[object, list[object]]] = {
     "daskr_abi_version": (c_int, []),
     "daskr_create": (_solver_p, []),
     "daskr_destroy": (None, [_solver_p]),
-    "daskr_config_defaults": (None, [POINTER(Config)]),
+    "daskr_config_defaults": (None, [POINTER(Config), c_size_t]),
+    "daskr_dense_solver": (_linear_solver_p, [JAC_FN]),
+    "daskr_banded_solver": (_linear_solver_p, [c_int, c_int, JAC_FN]),
+    "daskr_krylov_solver": (
+        _linear_solver_p,
+        [_preconditioner_p, POINTER(KrylovOptions)],
+    ),
+    "daskr_linear_solver_destroy": (None, [_linear_solver_p]),
+    "daskr_krylov_options_defaults": (None, [POINTER(KrylovOptions)]),
+    "daskr_user_preconditioner": (
+        _preconditioner_p,
+        [POINTER(PreconditionerFunctions), c_void_p],
+    ),
+    "daskr_banded_preconditioner": (_preconditioner_p, [c_int, c_int]),
+    "daskr_ilu_preconditioner": (_preconditioner_p, [POINTER(ILUOptions)]),
+    "daskr_preconditioner_destroy": (None, [_preconditioner_p]),
+    "daskr_ilu_options_defaults": (None, [POINTER(ILUOptions)]),
     "daskr_initialize": (
         c_int,
-        [_solver_p, c_int, c_int, POINTER(Callbacks), c_void_p, POINTER(Config)],
-    ),
+        [
+            _solver_p,
+            RES_FN,
+            c_int,
+            POINTER(Config),
+            ROOTS_FN,
+            c_int,
+            _linear_solver_p,
+            c_void_p,
+        ],
+    ),  # fmt: skip
     "daskr_start": (c_int, [_solver_p, c_double, _dbl_p, _dbl_p]),
     "daskr_correct_initial": (c_int, [_solver_p, c_double, _dbl_p, _dbl_p, _dbl_p]),
     "daskr_solve": (
@@ -160,7 +221,7 @@ _SIGNATURES: dict[str, tuple[object, list[object]]] = {
     ),
     "daskr_set_max_step": (c_int, [_solver_p, c_double]),
     "daskr_set_max_order": (c_int, [_solver_p, c_int]),
-    "daskr_get_statistics": (c_int, [_solver_p, POINTER(Statistics)]),
+    "daskr_get_statistics": (c_int, [_solver_p, POINTER(Statistics), c_size_t]),
     "daskr_get_tolerances": (c_int, [_solver_p, _dbl_p, _dbl_p]),
     "daskr_status_detail": (c_int, [_solver_p]),
     "daskr_message": (c_char_p, [_solver_p]),
@@ -193,8 +254,8 @@ def load_library() -> ctypes.CDLL:
     Returns
     -------
     ctypes.CDLL
-        The library, with `argtypes` and `restype` set for every function of `daskr.h`.
-        It is loaded only once per process.
+        The library, with `argtypes` and `restype` set for the functions that the
+        package uses. It is loaded only once per process.
 
     Raises
     ------

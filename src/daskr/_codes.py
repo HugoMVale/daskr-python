@@ -7,7 +7,8 @@ class Status(enum.IntEnum):
     """Status codes of the solver (`daskr_status_code`; those of `idid` of DASKR).
 
     A negative value is an error, except `TOO_MANY_STEPS` and `TOO_MUCH_ACCURACY`, after
-    which the integration can be continued.
+    which the integration can be continued. After any other failure of the integration,
+    `DAESolver.restart` is needed.
     """
 
     SUCCESS = 0
@@ -29,6 +30,8 @@ class Status(enum.IntEnum):
     INITIAL_CONDITIONS_FAILED = -12
     PSOLVE_FAILED = -13
     KRYLOV_FAILED = -14
+    PRECONDITIONER_SPACE = -16
+    ROOTS_FAILED = -17
     ILLEGAL_INPUT = -33
     OUT_OF_MEMORY = -20
 
@@ -45,6 +48,7 @@ class IllegalReason(enum.IntEnum):
     TSTOP_BEHIND_TOUT = 9
     HMAX = 10
     TOUT_BEHIND_T = 11
+    H0 = 12
     WEIGHT = 13
     TOUT_TOO_CLOSE = 14
     TSTOP_BEHIND_T = 15
@@ -67,18 +71,14 @@ class IllegalReason(enum.IntEnum):
     SIZE = 43
     OPTION = 44
     IC_AFTER_STEP = 45
+    LINEAR_SOLVER = 46
+    AFTER_FAILURE = 48
+    NOT_FINITE = 49
     NULL_HANDLE = 50
     NULL_POINTER = 51
     REENTRANT_CALL = 52
     PRECONDITIONER = 53
-
-
-class _LinearSolver(enum.IntEnum):
-    """`daskr_linear_solver`."""
-
-    DENSE = 0
-    BANDED = 1
-    KRYLOV = 2
+    ORDER_CHANGE = 54
 
 
 class _InitialConditions(enum.IntEnum):
@@ -87,14 +87,6 @@ class _InitialConditions(enum.IntEnum):
     NONE = 0
     ALGEBRAIC = 1
     Y = 2
-
-
-class _Preconditioner(enum.IntEnum):
-    """`daskr_preconditioner`."""
-
-    USER = 0
-    BANDED = 1
-    ILU = 2
 
 
 class _ILUMethod(enum.IntEnum):

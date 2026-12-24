@@ -65,21 +65,51 @@ a[i+1, i]`). The binding converts it to the internal storage of the library.
 - `BandedPreconditioner(ml, mu)`: a banded approximation of the iteration matrix, built by
   finite differences of `res`.
 - `ILUPreconditioner(ml, mu, ...)`: an incomplete LU factorization (SPARSKIT) of a sparse
-  approximation built the same way. Its other options control fill-in and dropping; the
-  defaults are those of the daskr example `heat_ilu`.
+  approximation built the same way. See [below](#options-of-the-ilu-preconditioner).
 - `UserPreconditioner(setup, solve)`: your own. `setup(t, y, ydot, savr, rwt, h, cj)` is
   called when the preconditioner must be refreshed (it may be `None`); `solve(t, y, ydot,
-  savr, rwt, cj, epslin, b)` returns the solution `x` of `P x = b`.
+  savr, rwt, cj, epslin, b)` returns the solution `x` of `P x = b`. `savr` is the residual
+  and `rwt` holds the reciprocal error weights (in `solve`, divided by `sqrt(neq)`).
 
 `Krylov(max_dimension=..., max_restarts=..., tolerance=...)` tunes GMRES. The
 [heat equation example](examples/heat.ipynb) compares the options. The counters in
 `Result.stats` / `DAESolver.statistics` (`linear_iterations`, `precond_solves`,
 `precond_res_evals`, ...) tell you what each choice costs.
 
+!!! warning "Check the preconditioner"
+    With a weak preconditioner, the integration can succeed and the error can still be much
+    larger than the tolerance. Signs are many more steps than with a direct solver, many
+    `linear_convergence_failures`, and many linear iterations for each nonlinear iteration
+    (1 to 3 is good). To be sure, repeat the integration with `Krylov(tolerance=0.005)`. If
+    the solution changes by more than your tolerance, improve the preconditioner.
+
+The guide of the Fortran library, [Choosing a linear
+solver](https://hugomvale.github.io/daskr/page/linear-solvers.html), has more advice and
+measured times. Some solvers described there (LAPACK, KLU) are not part of this package.
+
+### Options of the ILU preconditioner
+
+| Option         | Start with                                            |
+|----------------|-------------------------------------------------------|
+| `ml`, `mu`     | The half-bandwidths of the iteration matrix.          |
+| `lenpfac`      | Nonzeros in a row of the matrix, plus 1. The default, 8, is for one unknown at each point of a 2D or 3D grid. With several, add the couplings between them. |
+| `lenplufac`    | 12, the default.                                      |
+| `lfil`         | 5, the default. A larger value gives a better, but more expensive preconditioner. |
+| `tolilut`      | 0.001, the default. A smaller value has the same effect. |
+
+`lenpfac` and `lenplufac` only reserve space: more than needed does not change the results.
+If the space is too small, the integration fails with `Status.PRECONDITIONER_SPACE`, possibly
+late. Then increase them.
+
 ## Tolerances
 
 `rtol` and `atol` are scalars or arrays of shape `(neq,)`. Use a vector `atol` when the
 components have very different scales.
+
+!!! note "Large `t`"
+    Prefer a time that begins near zero. The numbers near `t = 1.7e9` (seconds since 1970)
+    are 2.4e-7 apart, and the solver cannot take smaller steps. If the tolerances need them,
+    the integration fails with `Status.ERROR_TEST_FAILED`.
 
 ## Initial conditions
 
@@ -95,7 +125,7 @@ The initial values `y0`, `ydot0` must be consistent: they must satisfy $G(t_0, y
 
 `ic_options=InitialConditionOptions(...)` tunes the calculation, and `constraints` imposes
 sign constraints on `y` during it. In `solve_dae`, the corrected values are the first point
-of the result. The calculation uses an artificial step towards the first point of `t_eval`
+of the result, unless `t_eval` begins after `t0`. The calculation uses an artificial step towards the first point of `t_eval`
 (or `min(|tf - t0|, 1)`); if the time scale of your problem is very different, pass `t_eval`
 or use `DAESolver.correct_initial`. For DAEs of index 2 or 3, use
 `exclude_algebraic=True` to exclude the algebraic components from the error test.
@@ -105,8 +135,10 @@ or use `DAESolver.correct_initial`. For DAEs of index 2 or 3, use
 `roots(t, y, ydot)` returns an array of root functions; the solver locates their zeros.
 The number of functions is determined by one call at the initial point. In `solve_dae`, the
 roots found are in `t_roots`, `y_roots`, `ydot_roots` and `root_directions` (+1 if the
-function increases through zero, -1 if it decreases, 0 for those without a zero); the
-integration continues after a root, unless `stop_at_root=True`. With `DAESolver.solve` or
+function increases through zero in the direction of integration, -1 if it decreases, 0 for
+those without a zero); the integration continues after a root, unless `stop_at_root=True`.
+With `t_eval`, the integration ends at its last point, and later roots are not found. A root function must not return
+a NaN: that ends the integration with `Status.ROOTS_FAILED`. With `DAESolver.solve` or
 `step`, the status `Status.ROOT_FOUND` is returned and `Output.roots` holds the directions;
 call again to continue.
 
@@ -126,9 +158,10 @@ with daskr.DAESolver(res, 0.0, y0, ydot0, rtol=1e-6, atol=1e-8, roots=roots) as 
 - `solve(tout)` integrates until `tout` and interpolates; `step(tout)` returns after each
   internal step (`Status.STEP_TAKEN`).
 - `tstop` is a point that the solver never evaluates beyond (e.g. the end of the domain
-  of `G`).
-- `restart(t0, y0, ydot0)` begins again, for example after a discontinuity, or after an
-  `IntegrationError`.
+  of `G`). It must not be before `tout`. If both are the same, the status is
+  `Status.TSTOP_REACHED`; to go on, give a later `tstop`, or none.
+- `restart(t0, y0, ydot0)` begins again, for example after a discontinuity, or [after a
+  failure](#after-a-failure).
 - `statistics`, `tolerances` (they can be increased by the solver) and `t` are available at
   any time.
 - Release native memory with `close()` or a `with` block.
@@ -142,15 +175,18 @@ continues after the second one and emits a `ToleranceWarning`, and stops with
 ## Errors
 
 - `daskr.IllegalInputError` (a `ValueError`, and a `daskr.DaskrError`): the library found an
-  illegal input; its `reason` (`IllegalReason`) and `message` say which.
+  illegal input; its `reason` (`IllegalReason`) and `message` say which. NaN and infinite
+  numbers are illegal input (only `tstop` can be infinite); Python finds some of them, and
+  raises an ordinary `ValueError`. Nothing has changed: correct the
+  argument and call again.
 - `daskr.IntegrationError` (a `RuntimeError`, and a `DaskrError`): the integration failed
   (repeated error test or convergence failures, singular iteration matrix...). `status` and
   `t` say what and where. `solve_dae` does not raise it: it returns `success=False` and the
   solution computed so far.
 - `MemoryError` if the library runs out of memory; ordinary `ValueError`/`TypeError` for
   arguments that Python can check.
-- Any exception raised in a callback stops the integration and is re-raised unchanged after
-  the C call returns.
+- Any exception raised in a callback stops the integration at once and is re-raised
+  unchanged.
 - `daskr.RecoverableError`: raise it from `res`, `jac` or a preconditioner function to say
   "this `y` is not acceptable here" (for example outside the domain of a function). The
   solver retries with a smaller step. If it keeps failing, an `IntegrationError` is raised
@@ -160,6 +196,24 @@ continues after the second one and emits a `ToleranceWarning`, and stops with
   another thread) raises `RuntimeError`.
 - Ctrl+C is honored at the next callback call (main thread only), and raises
   `KeyboardInterrupt`.
+
+### After a failure
+
+After an `IntegrationError`, an exception from one of your functions, or Ctrl+C, the
+integration cannot go on. Until you call `restart`, `solve`, `step` and `correct_initial`
+raise an `IllegalInputError` with the reason `IllegalReason.AFTER_FAILURE`, and `max_step`
+and `max_order` cannot be changed. `t`, `statistics`, `tolerances` and `message` still work:
+
+```python
+try:
+    out = solver.solve(10.0)
+except daskr.IntegrationError as error:
+    print(error.status, error.t)
+    solver.restart(t0, y0, ydot0)  # from values that you trust
+```
+
+If Ctrl+C comes at the very end of a call, the library has finished, and the integration can
+still go on. `restart` is always possible.
 
 ## Thread safety
 

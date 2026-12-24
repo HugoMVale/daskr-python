@@ -1,6 +1,7 @@
 """Tests of the package metadata."""
 
 import doctest
+import importlib.metadata
 import importlib.resources
 
 import daskr
@@ -25,8 +26,21 @@ def test_package_is_typed():
 def test_licenses_are_bundled():
     """Check that the licenses of the bundled code are installed with the package."""
     files = importlib.resources.files("daskr")
-    assert (files / "LICENSE-DASKR").is_file()
-    assert (files / "LICENSE-BLAS").is_file()
+    text = (files / "LICENSE").read_text(encoding="utf-8")
+    assert "MIT License" in text
+    text = (files / "LICENSE-DASKR").read_text(encoding="utf-8")
+    assert "University of California" in text
+    text = (files / "LICENSE-SPARSKIT").read_text(encoding="utf-8")
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
+    assert "SPARSKIT" in (files / "NOTICE.md").read_text(encoding="utf-8")
+    assert not (files / "LICENSE-BLAS").is_file()  # daskr contains no BLAS any more
+
+
+def test_license_metadata():
+    """Check that the metadata names the licenses of all parts."""
+    metadata = importlib.metadata.metadata("daskr")
+    expected = "MIT AND BSD-3-Clause AND LGPL-2.1-or-later"
+    assert metadata["License-Expression"] == expected
 
 
 def test_doctests():

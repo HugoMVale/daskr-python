@@ -1,7 +1,6 @@
 [wrap-git]
 url = https://github.com/HugoMVale/daskr.git
-revision = v0.2.0
-# revision = HEAD
+revision = v0.3.0
 
 [provide]
 daskr = daskr_dep
