@@ -47,6 +47,13 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
   heat equation failed at the first step.
 - The package has no `LICENSE-BLAS` any more, because the library contains no BLAS code.
 
+### License
+
+- The ILU preconditioner uses routines of SPARSKIT, which are under the LGPL, version 2.1 or
+  later. The package now says so, and contains `LICENSE-SPARSKIT` and `NOTICE.md`. Version
+  0.1.0 has the same routines, but did not mention this license. The Python code stays under
+  the MIT license.
+
 ### Fixed
 
 - A NaN from `res` or `jac` could give a solution of NaN that was reported as a success. Now
