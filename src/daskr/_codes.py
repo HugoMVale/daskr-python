@@ -78,6 +78,7 @@ class IllegalReason(enum.IntEnum):
     NULL_POINTER = 51
     REENTRANT_CALL = 52
     PRECONDITIONER = 53
+    ORDER_CHANGE = 54
 
 
 class _InitialConditions(enum.IntEnum):

@@ -37,6 +37,9 @@ The parts below the log describe version 0.1.0; where they differ, the log is ri
   structure now. New defaults of `ILUPreconditioner`: `lenpfac=8`, `lenplufac=12` (with 5
   and 5, a 3D grid fails). The step counts of the direct methods are those of 0.1.0; those of
   `Krylov` differ within the scatter that a perturbation of 2e-16 of `y0` causes.
+  Pin at `e9087f2`: daskr fixed the points that the first round found (roots near the start,
+  a root exactly at `tout`, repeated `t`, two messages). So `solve_dae` just calls again after
+  a root at `tout`, and does not record the same point twice.
 - 2026-12-21: phase 4 (review) done. Fixed: a per-solver lock (`RuntimeError` for a
   re-entrant call from a callback, a second thread, or `close` while running; the getters
   too, as the C library refuses every call on a running handle); exception hierarchy
