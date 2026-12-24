@@ -27,7 +27,8 @@ else
 endif
 
 # The file name of the shared library has the ABI version (libdaskr.so.2,
-# libdaskr.2.dylib, daskr-2.dll); the copy in the package has a stable one. The subproject install is skipped (see pyproject.toml).
+# libdaskr.2.dylib, daskr-2.dll); the copy in the
+# package has a stable one. The subproject install is skipped (see pyproject.toml).
 custom_target(
   'daskr_shared_copy',
   command: [python, copy_file, daskr_lib, '@OUTPUT@'],
@@ -40,12 +41,13 @@ custom_target(
 # require that they, and a notice, accompany binary distributions.
 subproject_dir = meson.project_source_root() / 'subprojects' / 'daskr'
 foreach license : [
+  ['LICENSE', subproject_dir / 'LICENSE'],
   ['LICENSE-DASKR', subproject_dir / 'original' / 'LICENSE'],
   ['LICENSE-SPARSKIT', subproject_dir / 'LICENSE-SPARSKIT'],
   ['NOTICE.md', subproject_dir / 'NOTICE.md'],
 ]
   custom_target(
-    license[0].to_lower().underscorify(),
+    'daskr_' + license[0].to_lower().underscorify(),
     command: [python, copy_file, license[1], '@OUTPUT@'],
     output: license[0],
     install: true,

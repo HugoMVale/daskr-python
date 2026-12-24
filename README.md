@@ -68,8 +68,9 @@ preconditioners) and the API reference.
 ## License
 
 The Python code is under the [MIT license](LICENSE). The package also contains the compiled
-library [daskr](https://github.com/HugoMVale/daskr), with parts under other licenses:
+library [daskr](https://github.com/HugoMVale/daskr), whose parts have these licenses:
 
+- daskr itself: the MIT license, `LICENSE` in the package.
 - DASKR (University of California): a BSD-type license, `LICENSE-DASKR` in the package.
 - SPARSKIT, by Yousef Saad (University of Minnesota), which the ILU preconditioner uses: LGPL,
   version 2.1 or later, `LICENSE-SPARSKIT` in the package.
