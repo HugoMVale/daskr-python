@@ -783,8 +783,8 @@ class DAESolver:
         """Maximum order of the method; it can be changed between calls.
 
         It cannot be lower than the order of the next step (`statistics.next_order`), nor
-        higher than the value given to the constructor (3 is always possible for `Dense` and
-        `Banded`).
+        higher than the value given to the constructor. For `Dense` and `Banded`, 3 is
+        always possible.
         """
         return self._max_order
 
