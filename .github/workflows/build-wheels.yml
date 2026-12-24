@@ -51,6 +51,10 @@ jobs:
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: |
             bash ./cibw-scripts/repair_wheel_command_windows.sh {wheel} {dest_dir}
 
+      - name: Check the licenses in the wheels
+        shell: bash
+        run: python3 cibw-scripts/check_licenses.py wheelhouse/*.whl
+
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
@@ -75,6 +79,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install dist/*.tar.gz pytest scipy
           "$RUNNER_TEMP/venv/bin/pytest" tests
+
+      - name: Check the licenses in the sdist
+        run: python3 cibw-scripts/check_licenses.py dist/*.tar.gz
 
       - name: Upload sdist
         uses: actions/upload-artifact@v7
