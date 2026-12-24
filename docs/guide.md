@@ -120,7 +120,7 @@ The initial values `y0`, `ydot0` must be consistent: they must satisfy $G(t_0, y
 
 `ic_options=InitialConditionOptions(...)` tunes the calculation, and `constraints` imposes
 sign constraints on `y` during it. In `solve_dae`, the corrected values are the first point
-of the result. The calculation uses an artificial step towards the first point of `t_eval`
+of the result, unless `t_eval` begins after `t0`. The calculation uses an artificial step towards the first point of `t_eval`
 (or `min(|tf - t0|, 1)`); if the time scale of your problem is very different, pass `t_eval`
 or use `DAESolver.correct_initial`. For DAEs of index 2 or 3, use
 `exclude_algebraic=True` to exclude the algebraic components from the error test.
@@ -130,8 +130,9 @@ or use `DAESolver.correct_initial`. For DAEs of index 2 or 3, use
 `roots(t, y, ydot)` returns an array of root functions; the solver locates their zeros.
 The number of functions is determined by one call at the initial point. In `solve_dae`, the
 roots found are in `t_roots`, `y_roots`, `ydot_roots` and `root_directions` (+1 if the
-function increases through zero, -1 if it decreases, 0 for those without a zero); the
-integration continues after a root, unless `stop_at_root=True`. A root function must not return
+function increases through zero in the direction of integration, -1 if it decreases, 0 for
+those without a zero); the integration continues after a root, unless `stop_at_root=True`.
+With `t_eval`, the integration ends at its last point, and later roots are not found. A root function must not return
 a NaN: that ends the integration with `Status.ROOTS_FAILED`. With `DAESolver.solve` or
 `step`, the status `Status.ROOT_FOUND` is returned and `Output.roots` holds the directions;
 call again to continue (with a later `tout`, if the root is exactly at `tout`).
@@ -170,7 +171,8 @@ continues after the second one and emits a `ToleranceWarning`, and stops with
 
 - `daskr.IllegalInputError` (a `ValueError`, and a `daskr.DaskrError`): the library found an
   illegal input; its `reason` (`IllegalReason`) and `message` say which. NaN and infinite
-  numbers are illegal input (only `tstop` can be infinite). Nothing has changed: correct the
+  numbers are illegal input (only `tstop` can be infinite); Python finds some of them, and
+  raises an ordinary `ValueError`. Nothing has changed: correct the
   argument and call again.
 - `daskr.IntegrationError` (a `RuntimeError`, and a `DaskrError`): the integration failed
   (repeated error test or convergence failures, singular iteration matrix...). `status` and
@@ -204,6 +206,9 @@ except daskr.IntegrationError as error:
     print(error.status, error.t)
     solver.restart(t0, y0, ydot0)  # from values that you trust
 ```
+
+If Ctrl+C comes at the very end of a call, the library has finished, and the integration can
+still go on. `restart` is always possible.
 
 ## Thread safety
 

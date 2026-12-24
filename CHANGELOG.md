@@ -33,8 +33,8 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
 
 - After a failure, `solve`, `step`, `correct_initial`, and changes of `max_step` and
   `max_order` are refused until `restart` (`IllegalReason.AFTER_FAILURE`).
-- NaN and infinite input is refused with an `IllegalInputError`. An infinite `tstop` is
-  allowed.
+- NaN and infinite input is refused with a `ValueError` (an `IllegalInputError` if the library
+  finds it). An infinite `tstop` is allowed.
 - A NaN from `roots` ends the integration with `Status.ROOTS_FAILED`. It was reported as a
   root.
 - An exception in `roots` stops the integration at once, without another call of `res`.
@@ -55,6 +55,13 @@ Update to daskr 0.3.0, with its new C interface. All function signatures are tho
   initial values or the preconditioner failed.
 - `DAESolver.t` is the point reached also after a failure, and does not change if `restart` is
   refused.
+- A solver could be used after its memory was released, which could crash Python: in a
+  `__del__` or `atexit` function, or in a copy of the solver. Now it raises a `ValueError`.
+- `solve_dae` with `t_eval` and very small tolerances could stop with `TOO_MUCH_ACCURACY`,
+  although the integration advanced.
+- `solve_dae` failed at the end if `y0` and `ydot0` were scalars.
+- Ctrl+C raises `KeyboardInterrupt` also if a user function was running a solver of its own.
+- Integers above `2**31 - 1` are refused. They were changed silently.
 - The fixes of daskr 0.3.0: see its
   [changelog](https://github.com/HugoMVale/daskr/blob/main/CHANGELOG.md). Several concern
   roots near the start, and `tstop`.
