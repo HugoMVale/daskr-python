@@ -447,6 +447,19 @@ def test_keyboard_interrupt_stops_the_solver():
         solver.step(1.0)
 
 
+def test_keyboard_interrupt_in_a_nested_solver():
+    """Check Ctrl+C while a user function runs a solver of its own."""
+    inner, _ = interrupting_residual(3)
+
+    def res(t, y, ydot):
+        with decay_solver(inner) as solver:
+            solver.solve(1.0)
+        return ydot + y
+
+    with decay_solver(res) as solver, pytest.raises(KeyboardInterrupt):
+        solver.solve(1.0)
+
+
 def test_interrupt_calls_a_custom_handler():
     """Check that a handler installed by the user is called, and the solve stops."""
     received = []
