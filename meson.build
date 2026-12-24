@@ -27,8 +27,8 @@ else
 endif
 
 # The file name of the shared library has the ABI version (libdaskr.so.2,
-# libdaskr.2.dylib, daskr-2.dll); the copy in the
-# package has a stable one. The subproject install is skipped (see pyproject.toml).
+# libdaskr.2.dylib, daskr-2.dll); the copy in the package has a stable one. The
+# subproject install is skipped (see pyproject.toml).
 custom_target(
   'daskr_shared_copy',
   command: [python, copy_file, daskr_lib, '@OUTPUT@'],

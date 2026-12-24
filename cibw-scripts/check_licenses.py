@@ -1,7 +1,7 @@
 """Check the licenses in wheels and sdists: `python check_licenses.py FILE...`.
 
 Each file must contain the licenses of daskr, equal to those of the version that
-`subprojects/daskr.wrap` names, and its metadata must have the license expression of daskr.
+`subprojects/daskr.wrap` names. Its metadata must have the license expression of daskr.
 """
 
 import configparser
@@ -42,7 +42,17 @@ def main(paths: list[Path]) -> None:
     wrap.read(ROOT / "subprojects" / "daskr.wrap")
     url, revision = wrap["wrap-git"]["url"], wrap["wrap-git"]["revision"]
     with tempfile.TemporaryDirectory() as tmp:
-        clone = ["git", "-c", "core.autocrlf=false", "clone", "-q", "--depth", "1"]
+        clone = [
+            "git",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "advice.detachedHead=false",
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+        ]
         subprocess.run([*clone, "--branch", revision, url, tmp], check=True)
         expected = {name: (Path(tmp) / name).read_bytes() for name in FILES}
         meson = (Path(tmp) / "meson.build").read_text(encoding="utf-8")
