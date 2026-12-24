@@ -1,6 +1,5 @@
 """Tests of the callbacks: values, exceptions, interrupts."""
 
-import os
 import signal
 import threading
 from typing import Any
@@ -17,6 +16,7 @@ from problems import (
 
 import daskr
 from daskr._callbacks import _check
+from daskr._codes import IllegalReason, Status
 
 
 def decay_solver(res=decay_res, **kwargs):
@@ -24,12 +24,13 @@ def decay_solver(res=decay_res, **kwargs):
     return daskr.DAESolver(res, 0.0, [1.0], [-1.0], **kwargs)
 
 
-def heat_solver(setup, solve):
+def heat_solver(setup, solve, **kwargs):
     """Return the solver of the heat problem with a user preconditioner."""
     u0, udot0 = heat_initial()
     return daskr.DAESolver(
         heat_res, 0.0, u0, udot0, rtol=0.0, atol=HEAT_ATOL,
         linear_solver=daskr.Krylov(preconditioner=daskr.UserPreconditioner(setup, solve)),
+        **kwargs,
     )  # fmt: skip
 
 
@@ -208,12 +209,13 @@ def test_jac_exception():
 
 
 def test_roots_exception_stops_the_integration():
-    """Check that an exception of `roots` (a `void` function) is raised after the call."""
+    """Check that an exception of `roots` stops at once, without another call of `res`."""
     calls = []
 
     def roots(t, y, ydot):
         calls.append(t)
         if len(calls) > 3:
+            res_calls.append("roots failed")
             raise Boom("roots")
         return np.array([y[0] - 0.01])
 
@@ -227,7 +229,7 @@ def test_roots_exception_stops_the_integration():
         with pytest.raises(Boom, match="roots"):
             solver.solve(10.0)
     assert len(calls) == 4  # the first one is the inference of `nroots`
-    assert res_calls[-1] <= 10.0 and len(res_calls) < 100
+    assert res_calls[-1] == "roots failed" and len(res_calls) < 100
 
 
 def test_recoverable_error_in_roots_is_an_ordinary_exception():
@@ -258,6 +260,100 @@ def test_psetup_and_psolve_exceptions():
         solver.solve(0.1)
     with heat_solver(setup, bad_solve) as solver, pytest.raises(Boom, match="solve"):
         solver.solve(0.1)
+
+
+def raising(exception):
+    """Return a function that raises `exception`, whatever its arguments."""
+
+    def function(*args):
+        raise exception
+
+    return function
+
+
+def failing_problem(where, exception, initial):
+    """Return a solver whose function `where` raises; `initial`: with initial values."""
+    if where in ("setup", "solve"):
+        functions: dict[str, Any] = dict(
+            zip(("setup", "solve"), heat_user_preconditioner(), strict=True)
+        )
+        functions[where] = raising(exception)
+        kwargs: dict[str, Any] = {}
+        if initial:
+            interior = np.zeros((12, 12), dtype=bool)
+            interior[1:-1, 1:-1] = True
+            kwargs = {
+                "initial_conditions": "algebraic",
+                "algebraic": ~interior.ravel(),
+            }
+        return heat_solver(functions["setup"], functions["solve"], **kwargs)
+    return decay_solver(
+        raising(exception) if where == "res" else decay_res,
+        jac=raising(exception) if where == "jac" else None,
+        initial_conditions="y" if initial else None,
+    )
+
+
+@pytest.mark.parametrize("initial", [False, True], ids=["solve", "initial"])
+@pytest.mark.parametrize("where", ["res", "jac", "setup", "solve"])
+def test_exception_in_every_callback(where, initial):
+    """Check the exceptions in a solve and in the calculation of initial values."""
+    exception = Boom(where)
+    with failing_problem(where, exception, initial) as solver:
+        function = solver.correct_initial if initial else solver.solve
+        with pytest.raises(Boom) as info:
+            function(0.1)
+        assert info.value is exception
+        with pytest.raises(daskr.IllegalInputError, match="restart") as refused:
+            solver.solve(0.1)
+        assert refused.value.reason == IllegalReason.AFTER_FAILURE
+
+
+@pytest.mark.parametrize(
+    ("where", "initial", "status"),
+    [
+        ("res", False, Status.CALLBACK_RECOVERABLE),
+        ("jac", False, Status.CALLBACK_RECOVERABLE),
+        ("setup", False, Status.PRECONDITIONER_FAILED),
+        ("solve", False, Status.KRYLOV_FAILED),
+        ("res", True, Status.INITIAL_CONDITIONS_FAILED),
+        ("jac", True, Status.INITIAL_CONDITIONS_FAILED),
+        ("setup", True, Status.INITIAL_CONDITIONS_FAILED),
+        ("solve", True, Status.INITIAL_CONDITIONS_FAILED),
+    ],
+)
+def test_repeated_recoverable_error_is_the_cause(where, initial, status):
+    """Check that the `IntegrationError` has the last `RecoverableError` as its cause."""
+    exception = daskr.RecoverableError(where)
+    with failing_problem(where, exception, initial) as solver:
+        function = solver.correct_initial if initial else solver.solve
+        with pytest.raises(daskr.IntegrationError) as info:
+            function(0.1)
+    assert info.value.status == status
+    assert info.value.__cause__ is exception
+
+
+def test_nan_in_roots_ends_the_integration():
+    """Check the status of a root function that is a NaN."""
+
+    def roots(t, y, ydot):
+        return [1.0 if t < 0.3 else np.nan]
+
+    with decay_solver(roots=roots) as solver:
+        with pytest.raises(daskr.IntegrationError, match="NaN") as info:
+            solver.solve(1.0)
+        assert info.value.status == Status.ROOTS_FAILED
+        assert info.value.t >= 0.3
+        with pytest.raises(daskr.IllegalInputError, match="restart"):
+            solver.solve(1.0)
+
+
+def test_nan_in_res_is_a_failure():
+    """Check that a NaN from `res` never gives a solution of NaN."""
+    with decay_solver(lambda t, y, ydot: ydot * np.nan) as solver:
+        with pytest.raises(daskr.IntegrationError) as info:
+            solver.solve(1.0)
+    assert info.value.status == Status.CONVERGENCE_FAILED
 
 
 def test_recoverable_error_is_retried():
@@ -326,19 +422,18 @@ def test_base_exceptions_pass_through():
 
 
 def interrupting_residual(after):
-    """Return a residual that sends SIGINT to the process at its `after`-th call."""
+    """Return a residual that raises SIGINT at its `after`-th call."""
     calls = []
 
     def res(t, y, ydot):
         calls.append(t)
         if len(calls) == after:
-            os.kill(os.getpid(), signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
         return ydot + y
 
     return res, calls
 
 
-@pytest.mark.skipif(os.name == "nt", reason="os.kill(SIGINT) differs on Windows")
 def test_keyboard_interrupt_stops_the_solver():
     """Check that Ctrl+C during a solve raises `KeyboardInterrupt`."""
     res, calls = interrupting_residual(8)
@@ -352,7 +447,6 @@ def test_keyboard_interrupt_stops_the_solver():
         solver.step(1.0)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="os.kill(SIGINT) differs on Windows")
 def test_interrupt_calls_a_custom_handler():
     """Check that a handler installed by the user is called, and the solve stops."""
     received = []
@@ -365,6 +459,40 @@ def test_interrupt_calls_a_custom_handler():
         assert received == [signal.SIGINT]
     finally:
         signal.signal(signal.SIGINT, previous)
+
+
+@pytest.mark.parametrize("where", ["setup", "solve", "roots", "initial"])
+def test_keyboard_interrupt_in_the_other_callbacks(where):
+    """Check Ctrl+C in the preconditioner, in `roots`, and with the initial values."""
+    armed = []
+
+    def interrupting(function):
+        def wrapper(*args):
+            if armed:
+                armed.clear()
+                signal.raise_signal(signal.SIGINT)
+            return function(*args)
+
+        return wrapper
+
+    if where in ("setup", "solve"):
+        functions: dict[str, Any] = dict(
+            zip(("setup", "solve"), heat_user_preconditioner(), strict=True)
+        )
+        functions[where] = interrupting(functions[where])
+        solver = heat_solver(functions["setup"], functions["solve"])
+    elif where == "roots":
+        roots = interrupting(lambda t, y, ydot: [y[0] - 0.01])
+        solver = decay_solver(roots=roots)
+    else:
+        solver = decay_solver(interrupting(decay_res), initial_conditions="y")
+    armed.append(True)
+    with solver:
+        with pytest.raises(KeyboardInterrupt):
+            solver.solve(0.1)
+        assert not armed
+        with pytest.raises(daskr.IllegalInputError, match="restart"):
+            solver.solve(0.1)
 
 
 def test_sigint_ignored_is_left_alone():

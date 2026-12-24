@@ -31,10 +31,10 @@ def test_options_are_frozen_and_comparable(option):
             setattr(option, fields[0].name, None)
 
 
-def test_ilu_defaults_are_those_of_the_example():
-    """Check the defaults of `ILUPreconditioner` (`c/example/heat_ilu.c`)."""
+def test_ilu_defaults():
+    """Check the defaults of `ILUPreconditioner` (`doc/linear-solvers.md` of daskr)."""
     ilu = daskr.ILUPreconditioner(1, 1)
-    assert (ilu.lenpfac, ilu.lenplufac, ilu.method, ilu.lfil) == (5, 5, "ilut", 5)
+    assert (ilu.lenpfac, ilu.lenplufac, ilu.method, ilu.lfil) == (8, 12, "ilut", 5)
     assert (ilu.tolilut, ilu.permtol) == (0.001, 0.01)
     assert (ilu.reorder, ilu.row_norm, ilu.norm_type, ilu.scale_columns) == (
         True,

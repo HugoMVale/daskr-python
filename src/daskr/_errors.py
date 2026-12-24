@@ -83,8 +83,8 @@ class RecoverableError(Exception):
 
     The solver then retries with a smaller step (for example, `y` is outside the domain
     of the residual). After repeated failures it gives up with an `IntegrationError`
-    whose `__cause__` is the last `RecoverableError`. Raised in `roots`, which cannot
-    retry, it is treated as any other exception.
+    whose `__cause__` is the last `RecoverableError` of the call. Raised in `roots`, which
+    cannot retry, it is treated as any other exception.
     """
 
 

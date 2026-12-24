@@ -36,8 +36,8 @@ class Result:
         those that decrease, 0 for those that have no zero.
     status : Status
         Last status of the solver: `TSTOP_REACHED` or `TOUT_REACHED` (the end was
-        reached), `ROOT_FOUND` (with `stop_at_root`), `TOO_MANY_STEPS`, or the negative
-        code of an `IntegrationError`.
+        reached), `ROOT_FOUND` (with `stop_at_root`, or if a root is at the end),
+        `TOO_MANY_STEPS`, or the negative code of an `IntegrationError`.
     message : str
         Description of the last status.
     success : bool
@@ -203,13 +203,14 @@ def solve_dae(
         status = Status.TOUT_REACHED
         try:
             if initial_conditions is not None:
-                # `tout` only gives the direction and the scale of the artificial step
-                scale = min(abs(tf - t0), 1.0)
-                tout_ic = (
-                    targets[0]
-                    if points is not None and targets
-                    else t0 + direction * scale
-                )
+                # `tout` only gives the direction and the scale of the artificial step. It
+                # must not pass `tf`, not even by a rounding error.
+                if points is not None and targets:
+                    tout_ic = targets[0]
+                elif abs(tf - t0) <= 1.0:
+                    tout_ic = tf
+                else:
+                    tout_ic = t0 + direction
                 corrected = solver.correct_initial(tout_ic, tf)
                 y_start, ydot_start = corrected.y, corrected.ydot
             if points is None or points[0] == t0:
@@ -250,7 +251,12 @@ def solve_dae(
                             y_list.append(out.y)
                             ydot_list.append(out.ydot)
                         break
-                    record = points is None or status != Status.ROOT_FOUND
+                    # A root can be exactly at `tout`: then `tout` is reached, too, and
+                    # the library refuses another call with it (`tout = t`)
+                    reached = status in (Status.TOUT_REACHED, Status.TSTOP_REACHED) or (
+                        status == Status.ROOT_FOUND and out.t == tout
+                    )
+                    record = points is None or reached
                     if status == Status.ROOT_FOUND:
                         assert out.roots is not None
                         t_roots.append(out.t)
@@ -263,7 +269,7 @@ def solve_dae(
                         t_list.append(out.t)
                         y_list.append(out.y)
                         ydot_list.append(out.ydot)
-                    if status in (Status.TOUT_REACHED, Status.TSTOP_REACHED):
+                    if reached:
                         break
                 if stop:
                     break

@@ -1,5 +1,6 @@
 """Tests of `DAESolver`."""
 
+import gc
 import threading
 from typing import Any
 
@@ -24,6 +25,7 @@ from problems import (
 )
 
 import daskr
+from daskr import _native
 
 
 def decay_solver(**kwargs):
@@ -79,6 +81,23 @@ def test_step_and_tstop():
             out = solver.step(0.3, tstop=0.3)
         assert out.status == daskr.Status.TSTOP_REACHED
         assert out.t == 0.3
+
+
+def test_tstop_equal_to_tout():
+    """Check that the status is always `TSTOP_REACHED`, and how to go on."""
+    with decay_solver() as solver:
+        assert solver.solve(0.5, tstop=1.0).status == daskr.Status.TOUT_REACHED
+        out = solver.solve(1.0, tstop=1.0)
+        assert (out.status, out.t) == (daskr.Status.TSTOP_REACHED, 1.0)
+        assert solver.solve(2.0, tstop=3.0).status == daskr.Status.TOUT_REACHED
+
+
+def test_solve_never_passes_tout():
+    """Check that `solve` stops at `tout`, also if the step ends at a near `tstop`."""
+    with decay_solver(rtol=1e-3, atol=1e-3) as solver:
+        for tout in np.linspace(0.1, 5.0, 50):
+            out = solver.solve(tout, tstop=tout + 1e-3)
+            assert (out.status, out.t) == (daskr.Status.TOUT_REACHED, tout)
 
 
 def test_backward_integration():
@@ -274,6 +293,49 @@ def test_integration_error():
         assert solver.solve(0.1).status == daskr.Status.TOUT_REACHED
 
 
+def test_calls_after_a_failure_are_refused():
+    """Check that only `restart` and the getters are possible after a failure."""
+
+    def res(t, y, ydot):
+        if t > 0.2:
+            raise daskr.RecoverableError("outside the domain")
+        return ydot + y
+
+    with daskr.DAESolver(res, 0.0, [1.0], [-1.0]) as solver:
+        with pytest.raises(daskr.IntegrationError) as info:
+            solver.solve(1.0)
+        assert solver.t == info.value.t
+        for call in (
+            lambda: solver.solve(1.0),
+            lambda: solver.step(1.0),
+            lambda: solver.correct_initial(1.0),
+            lambda: setattr(solver, "max_step", 0.1),
+            lambda: setattr(solver, "max_order", 5),
+        ):
+            with pytest.raises(
+                daskr.IllegalInputError, match="call `restart`"
+            ) as refused:
+                call()
+            assert refused.value.reason == daskr.IllegalReason.AFTER_FAILURE
+        assert solver.statistics.steps > 0
+        assert solver.tolerances == (1e-6, 1e-6)
+        solver.restart(0.0, [1.0], [-1.0])
+        solver.max_step = 0.1
+        assert solver.solve(0.1).status == daskr.Status.TOUT_REACHED
+
+
+def test_illegal_input_is_not_a_failure():
+    """Check that the integration goes on after an illegal argument."""
+    with decay_solver() as solver:
+        t = solver.solve(0.5).t
+        with pytest.raises(daskr.IllegalInputError):
+            solver.solve(np.nan)
+        with pytest.raises(daskr.IllegalInputError):
+            solver.restart(0.0, [np.nan], [-1.0])
+        assert solver.t == t
+        assert solver.solve(1.0).y[0] == pytest.approx(np.exp(-1.0), rel=1e-6)
+
+
 # --- illegal input ---
 
 
@@ -284,6 +346,8 @@ def test_integration_error():
         ({"atol": -1.0}, daskr.IllegalReason.ATOL),
         ({"max_order": 6}, daskr.IllegalReason.MAX_ORDER),
         ({"linear_solver": daskr.Banded(ml=1, mu=0)}, daskr.IllegalReason.ML),
+        ({"rtol": np.nan}, daskr.IllegalReason.RTOL),
+        ({"atol": np.inf}, daskr.IllegalReason.ATOL),
         ({"constraints": [3]}, daskr.IllegalReason.CONSTRAINTS),
         ({"linear_solver": daskr.Krylov(tolerance=0.5, max_restarts=0)}, None),
     ],
@@ -310,6 +374,33 @@ def test_illegal_input_at_solve():
         with pytest.raises(daskr.IllegalInputError) as info:
             solver.solve(1.0, tstop=-1.0)
         assert info.value.reason == daskr.IllegalReason.TSTOP_BEHIND_T
+        with pytest.raises(daskr.IllegalInputError) as info:
+            solver.solve(1.0, tstop=0.5)
+        assert info.value.reason == daskr.IllegalReason.TSTOP_BEHIND_TOUT
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_not_finite_arguments(value):
+    """Check NaN and infinite values of the arguments."""
+    for args in (
+        (value, [1.0], [-1.0]),
+        (0.0, [value], [-1.0]),
+        (0.0, [1.0], [value]),
+    ):
+        with pytest.raises(daskr.IllegalInputError) as info:
+            daskr.DAESolver(decay_res, *args)
+        assert info.value.reason == daskr.IllegalReason.NOT_FINITE
+    with decay_solver() as solver:
+        with pytest.raises(daskr.IllegalInputError) as info:
+            solver.solve(value)
+        assert info.value.reason == daskr.IllegalReason.NOT_FINITE
+        if np.isnan(value):
+            with pytest.raises(daskr.IllegalInputError) as info:
+                solver.solve(1.0, tstop=value)
+            assert info.value.reason == daskr.IllegalReason.NOT_FINITE
+    if value > 0:  # an infinite `tstop` is no limit
+        with decay_solver() as solver:
+            assert solver.solve(1.0, tstop=value).status == daskr.Status.TOUT_REACHED
 
 
 def test_correct_initial_without_option():
@@ -390,10 +481,140 @@ def test_failed_construction_releases_the_handle():
         decay_solver(rtol=-1.0)
 
 
+@pytest.fixture
+def native_objects(monkeypatch):
+    """Count the native objects that are created and released."""
+    library = _native.load_library()
+    alive: dict[str, set[int]] = {"solver": set(), "linear": set(), "precond": set()}
+    created = dict.fromkeys(alive, 0)
+
+    def constructor(name, kind):
+        function = getattr(library, name)
+
+        def wrapper(*args):
+            result = function(*args)
+            alive[kind].add(result)
+            created[kind] += 1
+            return result
+
+        monkeypatch.setattr(library, name, wrapper)
+
+    def destructor(name, kind):
+        function = getattr(library, name)
+
+        def wrapper(pointer):
+            if pointer is not None:
+                alive[kind].remove(pointer)  # fails if it is released twice
+            function(pointer)
+
+        monkeypatch.setattr(library, name, wrapper)
+
+    constructor("daskr_create", "solver")
+    destructor("daskr_destroy", "solver")
+    for name in ("dense", "banded", "krylov"):
+        constructor(f"daskr_{name}_solver", "linear")
+    destructor("daskr_linear_solver_destroy", "linear")
+    for name in ("user", "banded", "ilu"):
+        constructor(f"daskr_{name}_preconditioner", "precond")
+    destructor("daskr_preconditioner_destroy", "precond")
+    return alive, created
+
+
+LINEAR_SOLVERS = {
+    "dense": daskr.Dense(),
+    "banded": daskr.Banded(0, 0),
+    "krylov": daskr.Krylov(),
+    "krylov-banded": daskr.Krylov(preconditioner=daskr.BandedPreconditioner(0, 0)),
+    "krylov-ilu": daskr.Krylov(preconditioner=daskr.ILUPreconditioner(1, 1)),
+    "krylov-user": daskr.Krylov(
+        preconditioner=daskr.UserPreconditioner(None, lambda *args: args[-1])
+    ),
+}
+
+
+@pytest.mark.parametrize("name", LINEAR_SOLVERS)
+def test_native_objects_are_released(native_objects, name):
+    """Check that nothing leaks, also if the options are illegal."""
+    alive, created = native_objects
+    solver = decay_solver(linear_solver=LINEAR_SOLVERS[name])
+    # the linear solver and the preconditioner are copied by `daskr_initialize`
+    assert {k: len(v) for k, v in alive.items()} == {
+        "solver": 1,
+        "linear": 0,
+        "precond": 0,
+    }
+    solver.close()
+    with pytest.raises(daskr.IllegalInputError):
+        decay_solver(linear_solver=LINEAR_SOLVERS[name], rtol=-1.0)
+    assert not any(alive.values())
+    assert created["solver"] == created["linear"] == 2
+    assert created["precond"] == (2 if "-" in name else 0)
+
+
+@pytest.mark.parametrize(
+    "name", ["daskr_create", "daskr_krylov_solver", "daskr_ilu_preconditioner"]
+)
+def test_null_from_a_constructor_is_a_memory_error(native_objects, monkeypatch, name):
+    """Check that NULL is not taken for the default, and that the rest is released."""
+    alive, _ = native_objects
+    monkeypatch.setattr(_native.load_library(), name, lambda *args: None)
+    with pytest.raises(MemoryError):
+        decay_solver(linear_solver=LINEAR_SOLVERS["krylov-ilu"])
+    assert not any(alive.values())
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_callbacks_outlive_the_handle(monkeypatch, cycle):
+    """Check that the handle is released before the functions that it can call."""
+    events = []
+    library = _native.load_library()
+    destroy = library.daskr_destroy
+
+    def recording_destroy(pointer):
+        events.append("handle")
+        destroy(pointer)
+
+    monkeypatch.setattr(library, "daskr_destroy", recording_destroy)
+
+    class Residual:
+        solver = None
+
+        def __call__(self, t, y, ydot):
+            return ydot + y
+
+        def __del__(self):
+            events.append("function")
+
+    res = Residual()
+    solver = daskr.DAESolver(res, 0.0, [1.0], [-1.0])
+    if cycle:  # a function that refers to its own solver must not keep it alive
+        res.solver = solver
+    solver.solve(1.0)
+    del res, solver
+    gc.collect()
+    assert events == ["handle", "function"]
+
+
+def test_callbacks_are_kept_by_the_solver():
+    """Check that the user need not keep the functions (they would be collected)."""
+    u0, udot0 = heat_initial()
+    solver = daskr.DAESolver(
+        lambda t, u, udot: heat_res(t, u, udot), 0.0, u0, udot0, rtol=0.0, atol=HEAT_ATOL,
+        roots=lambda t, u, udot: heat_roots(t, u, udot),
+        linear_solver=daskr.Krylov(
+            preconditioner=daskr.UserPreconditioner(*heat_user_preconditioner())
+        ),
+    )  # fmt: skip
+    gc.collect()
+    with solver:
+        assert solver.solve(1e-3).status == daskr.Status.TOUT_REACHED
+        solver.restart(0.0, u0, udot0)  # makes a new copy of the preconditioner
+        gc.collect()
+        assert solver.solve(1e-3).status == daskr.Status.TOUT_REACHED
+
+
 def test_garbage_collection():
     """Check that a solver that goes out of scope does not crash."""
-    import gc
-
     solver = decay_solver()
     solver.solve(1.0)
     del solver
@@ -415,6 +636,41 @@ def test_solvers_in_threads():
         thread.join()
     for k in range(4):
         assert results[k] == pytest.approx(np.exp(-1.0 - k), rel=1e-6, abs=1e-9)
+
+
+def test_preconditioners_in_threads():
+    """Check that concurrent solvers do not mix their preconditioners and exceptions."""
+    u0, udot0 = heat_initial()
+    results: dict[int, Any] = {}
+    barrier = threading.Barrier(4)
+
+    def work(k):
+        setup, solve = heat_user_preconditioner()
+
+        def failing_solve(*args):
+            if k % 2 and args[0] > 0.01:
+                raise KeyError(k)
+            return solve(*args)
+
+        with daskr.DAESolver(
+            heat_res, 0.0, u0, udot0, rtol=0.0, atol=HEAT_ATOL,
+            linear_solver=daskr.Krylov(
+                preconditioner=daskr.UserPreconditioner(setup, failing_solve)
+            ),
+        ) as solver:  # fmt: skip
+            barrier.wait(10)
+            try:
+                results[k] = solver.solve(0.1).y
+            except KeyError as error:
+                results[k] = error.args[0]
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert (results[1], results[3]) == (1, 3)
+    np.testing.assert_array_equal(results[0], results[2])
 
 
 # --- linear solvers ---
@@ -539,6 +795,59 @@ def test_heat_krylov_preconditioners(preconditioner):
     if preconditioner is not None:
         assert stats.precond_solves > 0
     assert HEAT_NEQ == 144
+
+
+def laplacian_problem(dim, n):
+    """Return the heat equation on `n**dim` interior points, with a smooth start."""
+    shape = (n,) * dim
+
+    def res(t, u, udot):
+        grid = np.pad(u.reshape(shape), 1)
+        inner = (slice(1, -1),) * dim
+        lap = -2.0 * dim * grid[inner]
+        for axis in range(dim):
+            for shift in (1, -1):
+                lap = lap + np.roll(grid, shift, axis)[inner]
+        return udot - (n + 1) ** 2 * lap.ravel()
+
+    x = np.arange(1, n + 1) / (n + 1)
+    u0 = np.sin(np.pi * x)
+    for _ in range(dim - 1):
+        u0 = np.multiply.outer(u0, np.sin(np.pi * x))
+    u0 = u0.ravel()
+    return res, u0, -res(0.0, u0, np.zeros_like(u0))
+
+
+@pytest.mark.parametrize(("dim", "n"), [(2, 12), (3, 6)])
+def test_ilu_default_space(dim, n):
+    """Check that the default space is enough in 2D and 3D, and changes no result."""
+    res, u0, udot0 = laplacian_problem(dim, n)
+    band = n ** (dim - 1)
+    results = []
+    for ilu in (
+        daskr.ILUPreconditioner(band, band),
+        daskr.ILUPreconditioner(band, band, lenpfac=20, lenplufac=30),
+    ):
+        with daskr.DAESolver(
+            res, 0.0, u0, udot0, linear_solver=daskr.Krylov(preconditioner=ilu)
+        ) as solver:
+            results.append((solver.solve(0.05).y, solver.statistics))
+    np.testing.assert_array_equal(results[0][0], results[1][0])
+    assert results[0][1] == results[1][1]
+
+
+def test_ilu_without_enough_space():
+    """Check the status `PRECONDITIONER_SPACE`."""
+    res, u0, udot0 = laplacian_problem(3, 6)
+    ilu = daskr.ILUPreconditioner(36, 36, lenpfac=2, lenplufac=2)
+    with (
+        daskr.DAESolver(
+            res, 0.0, u0, udot0, linear_solver=daskr.Krylov(preconditioner=ilu)
+        ) as solver,
+        pytest.raises(daskr.IntegrationError, match="lenpfac or lenplufac") as info,
+    ):
+        solver.solve(0.05)
+    assert info.value.status == daskr.Status.PRECONDITIONER_SPACE
 
 
 def test_heat_krylov_options():

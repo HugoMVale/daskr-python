@@ -91,9 +91,10 @@ class ILUPreconditioner:
     """Built-in incomplete LU preconditioner of `Krylov` (SPARSKIT).
 
     It factorizes a sparse approximation of the iteration matrix, computed by finite
-    differences of the residual. The defaults of the options other than `ml` and `mu` are
-    those of the heat-equation example of daskr
-    ([`c/example/heat_ilu.c`](https://github.com/HugoMVale/daskr/blob/v0.2.0/c/example/heat_ilu.c)).
+    differences of the residual. The defaults follow the guide
+    [Choosing a linear solver](https://hugomvale.github.io/daskr/page/linear-solvers.html)
+    of daskr. They have enough space for one unknown at each point of a 2D or 3D grid,
+    with the usual 5-point or 7-point differences.
 
     Parameters
     ----------
@@ -102,10 +103,14 @@ class ILUPreconditioner:
         full width).
     mu : int
         Upper half-bandwidth of the approximation, `>= 1`.
-    lenpfac : int, default 5
-        Average number of nonzeros per row of the approximation, `>= 2`.
-    lenplufac : int, default 5
-        Average fill-in per row of the factors, `>= 2`.
+    lenpfac : int, default 8
+        Space for the approximation: average number of nonzeros per row, `>= 2`. Give at
+        least the number of nonzeros in a row of the iteration matrix, plus 1. With
+        several unknowns at each point, add the couplings between them.
+    lenplufac : int, default 12
+        Space for the factors: average fill-in per row, `>= 2`. If this space or that of
+        `lenpfac` is too small, the integration fails with
+        `Status.PRECONDITIONER_SPACE`. More space than needed does not change the results.
     method : {"ilut", "ilutp"}, default "ilut"
         Incomplete factorization: dual threshold, or the same with column pivoting.
     lfil : int, default 5
@@ -128,8 +133,8 @@ class ILUPreconditioner:
 
     ml: int
     mu: int
-    lenpfac: int = 5
-    lenplufac: int = 5
+    lenpfac: int = 8
+    lenplufac: int = 12
     method: Literal["ilut", "ilutp"] = "ilut"
     lfil: int = 5
     tolilut: float = 0.001
@@ -168,12 +173,14 @@ class UserPreconditioner:
     setup : callable or None
         `setup(t, y, ydot, savr, rwt, h, cj) -> None`: evaluate and factorize an
         approximation `P` of the iteration matrix `dG/dy + cj*dG/dydot`. `savr` is the
-        residual at `(t, y, ydot)`, `rwt` the reciprocal error weights, `h` the step
-        size. Optional (None) if `solve` needs no setup.
+        residual at `(t, y, ydot)`, `rwt` the reciprocal error weights
+        `1/(rtol*|y| + atol)`, `h` the step size. Optional (None) if `solve` needs no
+        setup.
     solve : callable
         `solve(t, y, ydot, savr, rwt, cj, epslin, b) -> x`: return the solution `x`
         (shape `(neq,)`) of `P x = b`. `epslin` is a tolerance, if the system is solved by
-        an iteration.
+        an iteration: a bound of `sqrt(sum((rwt*error)**2))`. Here, `rwt` is divided by
+        `sqrt(neq)`.
     """
 
     setup: Callable | None

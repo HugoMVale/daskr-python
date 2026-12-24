@@ -38,8 +38,7 @@ class Bridge:
     report success. A callback therefore stores the exception and returns a negative
     value, which stops the integration; `call` re-raises the exception once the library
     has returned. A `RecoverableError` is not stored: the callback returns 1 (retry).
-    After an exception every callback returns -1 at once (so that the exception of
-    `roots`, which returns `void`, stops the integration through the next `res`).
+    After an exception every callback returns -1 at once.
 
     Ctrl+C: during the library call, `SIGINT` only sets a flag, which the next callback
     sees (it returns -1); `call` then raises `KeyboardInterrupt`. Python code could not
@@ -49,6 +48,13 @@ class Bridge:
 
     Instances hold the `ctypes` callback objects: they must live as long as the handle,
     because the library keeps only the function pointers.
+
+    Attributes
+    ----------
+    res, jac, roots : ctypes function pointers
+        The C callbacks; a NULL pointer for a function that is `None`.
+    preconditioner : _native.PreconditionerFunctions or None
+        The functions of the preconditioner; `None` without `psolve`.
 
     Parameters
     ----------
@@ -84,25 +90,23 @@ class Bridge:
         self.interrupted = False
 
         # The C objects, which must stay alive
-        self._functions = [
-            _native.RES_FN(self._res),
-            _native.JAC_FN(self._jac) if jac is not None else None,
-            _native.PSETUP_FN(self._psetup) if psetup is not None else None,
-            _native.PSOLVE_FN(self._psolve) if psolve is not None else None,
-            _native.ROOTS_FN(self._roots) if roots is not None else None,
-        ]
-        res_c, jac_c, psetup_c, psolve_c, roots_c = self._functions
-        self.callbacks = _native.Callbacks()
-        self.callbacks.res = res_c
-        # A NULL function pointer is the default of the field
-        if jac_c is not None:
-            self.callbacks.jac = jac_c
-        if psetup_c is not None:
-            self.callbacks.psetup = psetup_c
-        if psolve_c is not None:
-            self.callbacks.psolve = psolve_c
-        if roots_c is not None:
-            self.callbacks.roots = roots_c
+        self.res = _native.RES_FN(self._res)
+        self.jac = _native.JAC_FN(self._jac) if jac is not None else _native.JAC_FN()
+        self.roots = (
+            _native.ROOTS_FN(self._roots) if roots is not None else _native.ROOTS_FN()
+        )
+        self.preconditioner: _native.PreconditionerFunctions | None = None
+        if psolve is not None:
+            # No `initialize` and `destroy`: the memory belongs to the Python functions
+            self._psolve_c = _native.SOLVE_FN(self._psolve)
+            self._psetup_c = (
+                _native.SETUP_FN(self._psetup)
+                if psetup is not None
+                else _native.SETUP_FN()
+            )
+            self.preconditioner = _native.PreconditionerFunctions(
+                setup=self._psetup_c, solve=self._psolve_c
+            )
 
     # --- running a library call ---
 
@@ -143,7 +147,7 @@ class Bridge:
         try:
             body(*args)
         except RecoverableError as error:
-            if not retry:  # `roots` cannot ask for a retry
+            if not retry:  # `roots`: the step is already accepted
                 self.error = error
                 return -1
             self.recoverable = error
@@ -184,37 +188,43 @@ class Bridge:
             # of LINPACK).
             matrix[ml:, :] = _check(value, (ml + mu + 1, n), "`jac` must return")
 
-    def _psetup(self, neq, t, y, ydot, savr, rwt, h, cj, _data) -> int:
-        return self._run(self._psetup_body, t, y, ydot, savr, rwt, h, cj)
+    def _psetup(self, system, _memory) -> int:
+        return self._run(self._psetup_body, system.contents)
 
-    def _psetup_body(self, t, y, ydot, savr, rwt, h, cj) -> None:
-        n = self._neq
+    def _psetup_body(self, system) -> None:
         function = self._psetup_fn
         assert function is not None
-        function(t, _copy(y, n), _copy(ydot, n), _copy(savr, n), _copy(rwt, n), h, cj)
+        function(system.t, *self._system_arrays(system), system.h, system.cj)
 
-    def _psolve(self, neq, t, y, ydot, savr, rwt, cj, epslin, b, _data) -> int:
-        return self._run(self._psolve_body, t, y, ydot, savr, rwt, cj, epslin, b)
+    def _psolve(self, system, b, _memory) -> int:
+        return self._run(self._psolve_body, system.contents, b)
 
-    def _psolve_body(self, t, y, ydot, savr, rwt, cj, epslin, b) -> None:
+    def _psolve_body(self, system, b) -> None:
         n = self._neq
         function = self._psolve_fn
         assert function is not None
         value = function(
-            t,
-            _copy(y, n),
-            _copy(ydot, n),
-            _copy(savr, n),
-            _copy(rwt, n),
-            cj,
-            epslin,
+            system.t,
+            *self._system_arrays(system),
+            system.cj,
+            system.tolerance,
             _copy(b, n),
         )
         array = _check(value, (n,), "`solve` must return")
         np.ctypeslib.as_array(b, shape=(n,))[...] = array
 
-    def _roots(self, neq, t, y, ydot, nroots, rval, _data) -> None:
-        self._run(self._roots_body, t, y, ydot, rval, retry=False)
+    def _system_arrays(self, system) -> tuple[NDArray[np.float64], ...]:
+        """Copy `y`, `ydot`, `savr` and `rwt` of a `daskr_newton_system`."""
+        n = self._neq
+        return (
+            _copy(system.y, n),
+            _copy(system.ydot, n),
+            _copy(system.residual, n),
+            _copy(system.weights, n),
+        )
+
+    def _roots(self, neq, t, y, ydot, nroots, rval, _data) -> int:
+        return self._run(self._roots_body, t, y, ydot, rval, retry=False)
 
     def _roots_body(self, t, y, ydot, rval) -> None:
         n, m = self._neq, self._nroots

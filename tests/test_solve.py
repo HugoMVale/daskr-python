@@ -154,6 +154,35 @@ def test_arguments_are_validated():
         decay(rtol=-1.0)
 
 
+@pytest.mark.parametrize("t_span", [(0.1, 0.7), (0.7, 0.1), (0.3, 0.9), (0.0, 1.0)])
+def test_initial_conditions_never_beyond_the_end(t_span):
+    """Check spans for which `t0 + (tf - t0)` is not `tf`: `tstop` is not passed."""
+    result = daskr.solve_dae(
+        decay_res, t_span, [5.0], [-1.0], initial_conditions="y", rtol=1e-8, atol=1e-10
+    )
+    assert result.success and result.t[-1] == t_span[1]
+    np.testing.assert_allclose(result.y[0], np.exp(t_span[0] - result.t), rtol=1e-5)
+
+
+@pytest.mark.parametrize("t_eval", [None, [1.0, 2.0]])
+def test_root_exactly_at_the_end(t_eval):
+    """Check a root at `tf`: the end is reached, and nothing is lost."""
+    result = decay(t_eval=t_eval, roots=lambda t, y, ydot: [t - 2.0])
+    assert result.success and result.status == daskr.Status.ROOT_FOUND
+    assert result.t[-1] == 2.0 and np.sum(result.t == 2.0) == 1
+    assert result.t_roots.tolist() == [2.0]
+    if t_eval is not None:
+        assert result.t.tolist() == t_eval
+
+
+def test_root_exactly_at_a_point_of_t_eval():
+    """Check a root at a point of `t_eval`: it is a point of both outputs."""
+    result = decay(t_eval=[0.5, 1.0, 2.0], roots=lambda t, y, ydot: [t - 1.0])
+    assert result.success and result.status == daskr.Status.TSTOP_REACHED
+    assert result.t.tolist() == [0.5, 1.0, 2.0]
+    assert result.t_roots.tolist() == [1.0]
+
+
 # --- Robertson ---
 
 
@@ -235,6 +264,15 @@ def test_integration_error_keeps_the_partial_solution():
         assert result.t[-1] <= 0.5 + 1e-9
         assert result.t[0] == (0.0 if not kwargs else 0.25)
         assert result.message and result.y.shape == (1, result.t.size)
+
+
+def test_nan_in_the_roots_keeps_the_partial_solution():
+    """Check a root function that becomes a NaN."""
+    result = decay(roots=lambda t, y, ydot: [1.0 if t < 1.0 else np.nan])
+    assert not result.success
+    assert result.status == daskr.Status.ROOTS_FAILED
+    assert result.t.size > 2 and result.t[-1] < 2.0
+    assert np.all(np.isfinite(result.y))
 
 
 def test_failure_in_the_initial_conditions():

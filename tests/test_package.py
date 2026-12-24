@@ -26,7 +26,7 @@ def test_licenses_are_bundled():
     """Check that the licenses of the bundled code are installed with the package."""
     files = importlib.resources.files("daskr")
     assert (files / "LICENSE-DASKR").is_file()
-    assert (files / "LICENSE-BLAS").is_file()
+    assert not (files / "LICENSE-BLAS").is_file()  # daskr contains no BLAS any more
 
 
 def test_doctests():

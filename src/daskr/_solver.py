@@ -18,8 +18,6 @@ from daskr._codes import (
     Status,
     _ILUMethod,
     _InitialConditions,
-    _LinearSolver,
-    _Preconditioner,
 )
 from daskr._errors import IllegalInputError, IntegrationError
 from daskr._options import (
@@ -34,6 +32,13 @@ from daskr._options import (
 
 _DOUBLE_P = ctypes.POINTER(ctypes.c_double)
 _CONTINUABLE = (Status.TOO_MANY_STEPS, Status.TOO_MUCH_ACCURACY)
+# The failures that repeated `RecoverableError`s can cause
+_RECOVERABLE = (
+    Status.CALLBACK_RECOVERABLE,
+    Status.INITIAL_CONDITIONS_FAILED,
+    Status.PRECONDITIONER_FAILED,
+    Status.KRYLOV_FAILED,
+)
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,71 @@ def _ptr(array: NDArray[Any], ctype: Any = ctypes.c_double) -> Any:
 def _set_if(config: Any, name: str, value: Any) -> None:
     if value is not None:
         setattr(config, name, value)
+
+
+@contextlib.contextmanager
+def _native_linear_solver(
+    library: Any, linear_solver: Dense | Banded | Krylov, bridge: Bridge
+) -> Iterator[int]:
+    """Yield a `daskr_linear_solver` for the options `linear_solver`, and release it.
+
+    `daskr_initialize` copies it. The constructors return NULL if the memory runs out;
+    this must be checked, because NULL is also a legal argument with another meaning.
+    """
+    preconditioner = result = None
+    try:
+        if isinstance(linear_solver, Dense):
+            result = library.daskr_dense_solver(bridge.jac)
+        elif isinstance(linear_solver, Banded):
+            result = library.daskr_banded_solver(
+                linear_solver.ml, linear_solver.mu, bridge.jac
+            )
+        else:
+            if linear_solver.preconditioner is not None:
+                preconditioner = _native_preconditioner(
+                    library, linear_solver.preconditioner, bridge
+                )
+                if preconditioner is None:
+                    raise MemoryError("daskr: out of memory for the preconditioner.")
+            options = _native.KrylovOptions()
+            library.daskr_krylov_options_defaults(ctypes.byref(options))
+            for name in (
+                "max_dimension", "orthogonalization", "max_restarts", "tolerance"
+            ):  # fmt: skip
+                _set_if(options, name, getattr(linear_solver, name))
+            result = library.daskr_krylov_solver(preconditioner, ctypes.byref(options))
+        if result is None:
+            raise MemoryError("daskr: out of memory for the linear solver.")
+        yield result
+    finally:
+        library.daskr_linear_solver_destroy(result)  # NULL is ignored
+        library.daskr_preconditioner_destroy(preconditioner)
+
+
+def _native_preconditioner(
+    library: Any,
+    preconditioner: BandedPreconditioner | ILUPreconditioner | UserPreconditioner,
+    bridge: Bridge,
+) -> int | None:
+    """Return a new `daskr_preconditioner`, or None if the memory runs out."""
+    if isinstance(preconditioner, UserPreconditioner):
+        assert bridge.preconditioner is not None
+        return library.daskr_user_preconditioner(
+            ctypes.byref(bridge.preconditioner), None
+        )
+    if isinstance(preconditioner, BandedPreconditioner):
+        return library.daskr_banded_preconditioner(preconditioner.ml, preconditioner.mu)
+    options = _native.ILUOptions()
+    library.daskr_ilu_options_defaults(ctypes.byref(options))
+    for name in (
+        "ml", "mu", "lenpfac", "lenplufac", "lfil", "reorder", "row_norm", "norm_type",
+        "scale_columns", "tolilut", "permtol",
+    ):  # fmt: skip
+        setattr(options, name, getattr(preconditioner, name))
+    options.method = (
+        _ILUMethod.ILUT if preconditioner.method == "ilut" else _ILUMethod.ILUTP
+    )
+    return library.daskr_ilu_preconditioner(ctypes.byref(options))
 
 
 def _check_int(name: str, value: Any, minimum: int) -> None:
@@ -308,7 +378,7 @@ class DAESolver:
 
         config = _native.Config()
         library = _native.load_library()
-        library.daskr_config_defaults(ctypes.byref(config))
+        library.daskr_config_defaults(ctypes.byref(config), ctypes.sizeof(config))
         keep: list[Any] = []  # arrays pointed to by the configuration, until it is used
 
         # tolerances
@@ -327,24 +397,15 @@ class DAESolver:
         # linear solver and preconditioner
         psetup = psolve = None
         band = None
-        if isinstance(linear_solver, Dense):
-            config.linear_solver = _LinearSolver.DENSE
-        elif isinstance(linear_solver, Banded):
-            config.linear_solver = _LinearSolver.BANDED
-            config.ml, config.mu = linear_solver.ml, linear_solver.mu
+        if isinstance(linear_solver, Banded):
             band = (linear_solver.ml, linear_solver.mu)
         elif isinstance(linear_solver, Krylov):
             if jac is not None:
                 raise ValueError("`jac` is not allowed with the `Krylov` linear solver.")
-            config.linear_solver = _LinearSolver.KRYLOV
-            _set_if(config, "krylov_max_dimension", linear_solver.max_dimension)
-            _set_if(config, "krylov_orthogonalization", linear_solver.orthogonalization)
-            _set_if(config, "krylov_max_restarts", linear_solver.max_restarts)
-            _set_if(config, "krylov_tolerance", linear_solver.tolerance)
-            psetup, psolve = self._set_preconditioner(
-                config, linear_solver.preconditioner
-            )
-        else:
+            if isinstance(linear_solver.preconditioner, UserPreconditioner):
+                psetup = linear_solver.preconditioner.setup
+                psolve = linear_solver.preconditioner.solve
+        elif not isinstance(linear_solver, Dense):
             raise TypeError(
                 "`linear_solver` must be `Dense()`, `Banded(...)` or `Krylov(...)`, "
                 f"but got {linear_solver!r}."
@@ -424,51 +485,21 @@ class DAESolver:
         if handle is None:
             raise MemoryError("daskr_create failed: out of memory.")
         self._handle = handle
+        # It runs before the attributes of the solver are released, among them the bridge
+        # with the callback objects, whose addresses the handle has. It must not refer to
+        # the bridge: a user function that refers to the solver would keep it alive.
         self._finalizer = weakref.finalize(self, library.daskr_destroy, handle)
         try:
-            code = library.daskr_initialize(
-                handle, neq, nroots, ctypes.byref(self._bridge.callbacks), None,
-                ctypes.byref(config),
-            )  # fmt: skip
+            with _native_linear_solver(library, linear_solver, self._bridge) as native:
+                code = library.daskr_initialize(
+                    handle, self._bridge.res, neq, ctypes.byref(config),
+                    self._bridge.roots, nroots, native, None,
+                )  # fmt: skip
             self._check(code)
-            self._start(y, ydot)
+            self._start(self._t, y, ydot)
         except BaseException:
             self.close()
             raise
-
-    @staticmethod
-    def _set_preconditioner(
-        config: Any,
-        preconditioner: BandedPreconditioner
-        | ILUPreconditioner
-        | UserPreconditioner
-        | None,
-    ) -> tuple[Callable | None, Callable | None]:
-        """Set the options of the preconditioner; return `(psetup, psolve)`."""
-        if preconditioner is None:
-            config.preconditioner = _Preconditioner.USER  # without `psolve`: none
-            return None, None
-        if isinstance(preconditioner, UserPreconditioner):
-            config.preconditioner = _Preconditioner.USER
-            return preconditioner.setup, preconditioner.solve
-        if isinstance(preconditioner, BandedPreconditioner):
-            config.preconditioner = _Preconditioner.BANDED
-        else:
-            config.preconditioner = _Preconditioner.ILU
-            config.ilu_method = (
-                _ILUMethod.ILUT if preconditioner.method == "ilut" else _ILUMethod.ILUTP
-            )
-            config.ilu_lenpfac = preconditioner.lenpfac
-            config.ilu_lenplufac = preconditioner.lenplufac
-            config.ilu_lfil = preconditioner.lfil
-            config.ilu_tolilut = preconditioner.tolilut
-            config.ilu_permtol = preconditioner.permtol
-            config.ilu_reorder = preconditioner.reorder
-            config.ilu_row_norm = preconditioner.row_norm
-            config.ilu_norm_type = preconditioner.norm_type
-            config.ilu_scale_columns = preconditioner.scale_columns
-        config.precond_ml, config.precond_mu = preconditioner.ml, preconditioner.mu
-        return None, None
 
     # --- life cycle ---
 
@@ -527,30 +558,42 @@ class DAESolver:
         status = Status(code)
         if status == Status.ILLEGAL_INPUT:
             reason = IllegalReason(library.daskr_status_detail(self._handle))
+            if reason == IllegalReason.AFTER_FAILURE:
+                message = (
+                    "The integration failed or was stopped, and cannot go on: call "
+                    "`restart` first."
+                )
             raise IllegalInputError(message, status, reason)
         if status == Status.OUT_OF_MEMORY:
             raise MemoryError(message)
         error = IntegrationError(message, status, self._t if t is None else t)
-        if status == Status.CALLBACK_RECOVERABLE:
+        if status in _RECOVERABLE:
             error.__cause__ = self._bridge.recoverable
         raise error
 
     # --- integration ---
 
-    def _start(self, y0: NDArray[np.float64], ydot0: NDArray[np.float64]) -> None:
+    def _start(
+        self, t0: float, y0: NDArray[np.float64], ydot0: NDArray[np.float64]
+    ) -> None:
         """Start the integration (the caller holds the guard)."""
         library = _native.load_library()
         code = self._bridge.call(
-            library.daskr_start, self._handle, self._t, _ptr(y0), _ptr(ydot0)
+            library.daskr_start, self._handle, t0, _ptr(y0), _ptr(ydot0)
         )
         self._check(code)
+        self._t = t0
         self._max_step, self._max_order = self._config_max_step, self._config_max_order
 
     def restart(self, t0: float, y0: ArrayLike, ydot0: ArrayLike) -> None:
         """Begin a new integration of the same problem at `t0` (counters are reset).
 
-        Needed after an `IntegrationError`. The tolerances, `max_step` and `max_order` go
-        back to the values given to the constructor.
+        Needed after an `IntegrationError`, after an exception of a user function, and
+        after Ctrl+C. Until then, the calls that continue the integration or change its
+        options raise `IllegalInputError` (`IllegalReason.AFTER_FAILURE`).
+
+        The tolerances, `max_step` and `max_order` go back to the values given to the
+        constructor.
 
         Parameters
         ----------
@@ -562,8 +605,7 @@ class DAESolver:
         with self._guard():
             y = _vector("y0", y0, self._neq)
             ydot = _vector("ydot0", ydot0, self._neq)
-            self._t = float(t0)
-            self._start(y, ydot)
+            self._start(float(t0), y, ydot)
 
     def _run(
         self,
@@ -589,12 +631,14 @@ class DAESolver:
 
             t = ctypes.c_double(self._t)
             found = (ctypes.c_int * self._nroots)() if self._nroots else None
-            code = self._bridge.call(
-                function, self._handle, float(tout), tstop_c, ctypes.byref(t), _ptr(y),
-                _ptr(ydot), found,
-            )  # fmt: skip
+            try:
+                code = self._bridge.call(
+                    function, self._handle, float(tout), tstop_c, ctypes.byref(t),
+                    _ptr(y), _ptr(ydot), found,
+                )  # fmt: skip
+            finally:
+                self._t = t.value  # unchanged by illegal input
             self._check(code, t.value)
-            self._t = t.value
             status = Status(code)
             directions = None
             if status == Status.ROOT_FOUND and found is not None:
@@ -612,7 +656,7 @@ class DAESolver:
         tout : float
             Point towards which the integration will go: it gives the direction.
         tstop : float, optional
-            A point that the integration must not pass.
+            A point that the integration must not pass; not before `tout`.
 
         Returns
         -------
@@ -642,7 +686,8 @@ class DAESolver:
             direction of integration.
         tstop : float, optional
             A point that the integration must not pass (for example, the end of the
-            domain of `G`).
+            domain of `G`). It must not be before `tout`. If both are the same, the status
+            is `TSTOP_REACHED`; to go on, give a later `tstop`, or none.
 
         Returns
         -------
@@ -674,7 +719,7 @@ class DAESolver:
         tout : float
             Point towards which the integration goes; as in `solve`.
         tstop : float, optional
-            A point that the integration must not pass.
+            A point that the integration must not pass; as in `solve`.
 
         Returns
         -------
@@ -735,7 +780,11 @@ class DAESolver:
         """Counters, step sizes and orders since the last start."""
         c = _native.Statistics()
         with self._guard() as library:
-            self._check(library.daskr_get_statistics(self._handle, ctypes.byref(c)))
+            self._check(
+                library.daskr_get_statistics(
+                    self._handle, ctypes.byref(c), ctypes.sizeof(c)
+                )
+            )
         return Statistics(
             steps=c.nst,
             res_evals=c.nre,
