@@ -687,7 +687,9 @@ class DAESolver:
         tstop : float, optional
             A point that the integration must not pass (for example, the end of the
             domain of `G`). It must not be before `tout`. If both are the same, the status
-            is `TSTOP_REACHED`; to go on, give a later `tstop`, or none.
+            is `TSTOP_REACHED`; to go on, give a later `tstop`, or none. Give it from the
+            first call on: without it, the solver can already be beyond that point
+            internally (`statistics.t_internal`), and then refuses it.
 
         Returns
         -------
