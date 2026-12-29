@@ -1,7 +1,7 @@
 # daskr-python — plan
 
 Python bindings for the Fortran library [daskr](https://github.com/HugoMVale/daskr) (DAE
-solver, `G(t, y, ydot) = 0`), through its C API (`c/include/daskr/daskr.h`, ABI version 2)
+solver, `G(t, y, ydot) = 0`), through its C API (`c/include/daskr/daskr.h`, ABI version 3)
 and `ctypes`, packaged with meson-python. Model project: `~/projects/hompack-python`.
 
 Read `c/README.md` and `c/include/daskr/daskr.h` of the version of daskr that
@@ -24,6 +24,14 @@ Phases 3a and 3b run in parallel, after phase 2. Each phase ends with its log en
 Newest first. What the next phase needs to know; deviations from this plan, with the reason.
 The parts below the log describe version 0.1.0; where they differ, the log is right.
 
+- 2026-12-29: update to the C API of daskr 0.4.0 (ABI version 3). `KrylovOptions`, `ILUOptions`
+  and `PreconditionerFunctions` begin with `size`; the first two get it from the `*_defaults`
+  functions, the third from `Bridge`. `IllegalReason.PRECONDITIONER` is 47. Decisions of the
+  user: the version of the package is now that of daskr (0.3.0 is skipped); the default `lfil`
+  is that of the library (`None`, passed as 0); `library_version()` is public. The sparse
+  solvers of the C API stay undeclared (`UNUSED_FUNCTIONS` in `tests/test_native.py`). Before
+  the release: pin `subprojects/daskr.wrap` to the tag `v0.4.0` (it names the branch
+  `release-0.4.0` until then), and set the date in `CHANGELOG.md`.
 - 2026-12-24: update to the C API of daskr 0.3.0 (ABI version 2). `_native.py` declares only
   the functions that the package uses; `tests/test_native.py` compares the declarations with
   the header (members, functions, codes) and the layout with a C compiler. The linear solver

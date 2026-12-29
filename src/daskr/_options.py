@@ -114,12 +114,15 @@ class ILUPreconditioner:
     lenplufac : int, default 12
         Space for the factors: average fill-in per row, `>= 2`. If this space or that of
         `lenpfac` is too small, the integration fails with
-        `Status.PRECONDITIONER_SPACE`. More space than needed does not change the results.
+        `Status.PRECONDITIONER_SPACE`. With the default `lfil`, the factors always fit.
     method : {"ilut", "ilutp"}, default "ilut"
         Incomplete factorization: dual threshold, or the same with column pivoting.
-    lfil : int, default 5
-        Fill-in parameter: the largest `lfil` elements per row of the factors are kept,
-        besides the original nonzeros.
+    lfil : int, optional
+        Fill-in parameter, `>= 0`: only the largest elements of each row of the factors
+        are kept, `lfil` in L and `lfil - 1` in U, and the diagonal. All the elements
+        count, also those that the matrix has in the same place. Default (None or 0)
+        `(lenpfac + lenplufac)/2`, the largest value for which the factors always fit in
+        their space.
     tolilut : float, default 0.001
         Drop tolerance, `>= 0`; good values are 0.001 to 0.01.
     permtol : float, default 0.01
@@ -140,7 +143,7 @@ class ILUPreconditioner:
     lenpfac: int = 8
     lenplufac: int = 12
     method: Literal["ilut", "ilutp"] = "ilut"
-    lfil: int = 5
+    lfil: int | None = None
     tolilut: float = 0.001
     permtol: float = 0.01
     reorder: bool = True
@@ -153,7 +156,7 @@ class ILUPreconditioner:
         _check_int("mu", self.mu, 1)
         _check_int("lenpfac", self.lenpfac, 2)
         _check_int("lenplufac", self.lenplufac, 2)
-        _check_int("lfil", self.lfil, 0)
+        _check_int("lfil", self.lfil, 0, none=True)
         _check_float("tolilut", self.tolilut, none=False)
         _check_float("permtol", self.permtol, none=False)
         if self.method not in ("ilut", "ilutp"):

@@ -194,7 +194,9 @@ def _native_linear_solver(
                 if preconditioner is None:
                     raise MemoryError("daskr: out of memory for the preconditioner.")
             options = _native.KrylovOptions()
-            library.daskr_krylov_options_defaults(ctypes.byref(options))
+            library.daskr_krylov_options_defaults(
+                ctypes.byref(options), ctypes.sizeof(options)
+            )
             for name in (
                 "max_dimension", "orthogonalization", "max_restarts", "tolerance"
             ):  # fmt: skip
@@ -222,12 +224,13 @@ def _native_preconditioner(
     if isinstance(preconditioner, BandedPreconditioner):
         return library.daskr_banded_preconditioner(preconditioner.ml, preconditioner.mu)
     options = _native.ILUOptions()
-    library.daskr_ilu_options_defaults(ctypes.byref(options))
+    library.daskr_ilu_options_defaults(ctypes.byref(options), ctypes.sizeof(options))
     for name in (
-        "ml", "mu", "lenpfac", "lenplufac", "lfil", "reorder", "row_norm", "norm_type",
+        "ml", "mu", "lenpfac", "lenplufac", "reorder", "row_norm", "norm_type",
         "scale_columns", "tolilut", "permtol",
     ):  # fmt: skip
         setattr(options, name, getattr(preconditioner, name))
+    _set_if(options, "lfil", preconditioner.lfil)
     options.method = (
         _ILUMethod.ILUT if preconditioner.method == "ilut" else _ILUMethod.ILUTP
     )
@@ -303,7 +306,8 @@ class DAESolver:
         They act only on the calculation of the initial values and on the check of the
         initial `y`.
     nonnegative : bool, default False
-        Keep all components of the solution non-negative during the integration.
+        Keep all components of the solution non-negative during the integration, also
+        between two steps. It does not apply to `ydot`.
     max_step : float, optional
         Maximum absolute step size; default no limit.
     first_step : float, optional
@@ -783,8 +787,8 @@ class DAESolver:
         """Maximum order of the method; it can be changed between calls.
 
         It cannot be lower than the order of the next step (`statistics.next_order`), nor
-        higher than the value given to the constructor. For `Dense` and `Banded`, 3 is
-        always possible. Otherwise, the reason is `IllegalReason.ORDER_CHANGE`.
+        higher than the value given to the constructor. Otherwise, the reason is
+        `IllegalReason.ORDER_CHANGE`.
         """
         return self._max_order
 

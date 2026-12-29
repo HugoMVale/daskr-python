@@ -137,6 +137,10 @@ def test_first_step_and_max_step_and_max_order():
         assert solver.max_order == 1
         solver.restart(0.0, [1.0], [-1.0])
         assert (solver.max_step, solver.max_order) == (0.01, 2)
+        with pytest.raises(daskr.IllegalInputError) as refused:
+            solver.max_order = 3  # above the value given to the constructor
+        assert refused.value.reason == daskr.IllegalReason.ORDER_CHANGE
+        assert solver.max_order == 2
         solver.max_step = 0.5
         assert solver.max_step == 0.5
         with pytest.raises(ValueError, match="positive"):
@@ -199,6 +203,30 @@ def test_exclude_algebraic_and_nonnegative():
     """Check `exclude_algebraic` and `nonnegative`."""
     with robertson_solver(exclude_algebraic=True, nonnegative=True) as solver:
         assert solver.solve(0.4).status == daskr.Status.TOUT_REACHED
+
+
+@pytest.mark.parametrize("linear_solver", [daskr.Dense(), daskr.Krylov()])
+@pytest.mark.parametrize("t_eval", [None, np.linspace(0.05, 10.0, 200)])
+def test_nonnegative_output(linear_solver, t_eval):
+    """Check that `nonnegative` holds in the output and in `roots`, also between steps."""
+    rates = np.array([1.0, 100.0, 10.0])
+    lowest = {}
+    for nonnegative in (False, True):
+        in_roots = []
+
+        def roots(t, y, ydot, seen=in_roots):
+            seen.append(y.min())
+            return [y[0] - 0.5]
+
+        result = daskr.solve_dae(
+            lambda t, y, ydot: ydot + rates * y,
+            (0.0, 10.0), np.ones(3), -rates, t_eval=t_eval, roots=roots,
+            rtol=1e-4, atol=1e-4, linear_solver=linear_solver, nonnegative=nonnegative,
+        )  # fmt: skip
+        assert result.success
+        lowest[nonnegative] = (result.y.min(), min(in_roots))
+    assert max(lowest[False]) < 0  # otherwise, the test proves nothing
+    assert min(lowest[True]) >= 0
 
 
 def test_missing_algebraic():
@@ -875,22 +903,32 @@ def laplacian_problem(dim, n):
     return res, u0, -res(0.0, u0, np.zeros_like(u0))
 
 
-@pytest.mark.parametrize(("dim", "n"), [(2, 12), (3, 6)])
-def test_ilu_default_space(dim, n):
-    """Check that the default space is enough in 2D and 3D, and changes no result."""
+def assert_same_ilu(dim, n, *options):
+    """Check that the options of `ILUPreconditioner` all give identical results."""
     res, u0, udot0 = laplacian_problem(dim, n)
     band = n ** (dim - 1)
     results = []
-    for ilu in (
-        daskr.ILUPreconditioner(band, band),
-        daskr.ILUPreconditioner(band, band, lenpfac=20, lenplufac=30),
-    ):
+    for kwargs in options:
+        ilu = daskr.ILUPreconditioner(band, band, **kwargs)
         with daskr.DAESolver(
             res, 0.0, u0, udot0, linear_solver=daskr.Krylov(preconditioner=ilu)
         ) as solver:
             results.append((solver.solve(0.05).y, solver.statistics))
-    np.testing.assert_array_equal(results[0][0], results[1][0])
-    assert results[0][1] == results[1][1]
+    for y, statistics in results[1:]:
+        np.testing.assert_array_equal(y, results[0][0])
+        assert statistics == results[0][1]
+
+
+@pytest.mark.parametrize(("dim", "n"), [(2, 12), (3, 6)])
+def test_ilu_default_lfil(dim, n):
+    """Check the default `lfil`, `(lenpfac + lenplufac)/2`, in 2D and 3D."""
+    assert_same_ilu(dim, n, {}, {"lfil": 0}, {"lfil": 10})
+
+
+@pytest.mark.parametrize(("dim", "n"), [(2, 12), (3, 6)])
+def test_ilu_space_with_lfil(dim, n):
+    """Check that, for a given `lfil`, more space than needed changes no result."""
+    assert_same_ilu(dim, n, {"lfil": 5}, {"lfil": 5, "lenpfac": 20, "lenplufac": 30})
 
 
 def test_ilu_without_enough_space():

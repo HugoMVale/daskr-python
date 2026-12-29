@@ -22,3 +22,4 @@
             - IntegrationError
             - RecoverableError
             - ToleranceWarning
+            - library_version

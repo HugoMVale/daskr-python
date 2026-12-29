@@ -12,6 +12,7 @@ from daskr._errors import (
     RecoverableError,
     ToleranceWarning,
 )
+from daskr._native import library_version
 from daskr._options import (
     Banded,
     BandedPreconditioner,
@@ -44,6 +45,7 @@ __all__ = [
     "ToleranceWarning",
     "UserPreconditioner",
     "__version__",
+    "library_version",
     "solve_dae",
 ]
 
