@@ -20,7 +20,19 @@
 ## Development setup and checks
 
 Use Python 3.12 or newer, `uv`, and a Fortran compiler supported by Meson (e.g. a conda/mamba
-env with `gfortran`, `meson` on `PATH`). From the repository root:
+env with `gfortran`, `meson` on `PATH`).
+
+On the maintainer's machine, always use the mamba env `fortran`, for every build, test and
+docs command: it has the compiler and also tools and Python packages that the work needs. A
+local `.envrc` (direnv, not in git) may not be there, and non-interactive shells, such as
+those of agents, do not load it. So put the env first on `PATH` in each new shell:
+
+```sh
+export PATH="${MAMBA_ROOT_PREFIX:-$HOME/.local/share/mamba}/envs/fortran/bin:$PATH"
+export FC=gfortran CC=gcc
+```
+
+From the repository root:
 
 ```sh
 uv sync
