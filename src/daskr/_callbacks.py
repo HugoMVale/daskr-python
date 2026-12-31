@@ -1,5 +1,6 @@
 """Bridge between the Python functions of the user and the C callbacks of daskr."""
 
+import ctypes
 import signal
 import threading
 from collections.abc import Callable
@@ -105,7 +106,9 @@ class Bridge:
                 else _native.SETUP_FN()
             )
             self.preconditioner = _native.PreconditionerFunctions(
-                setup=self._psetup_c, solve=self._psolve_c
+                size=ctypes.sizeof(_native.PreconditionerFunctions),
+                setup=self._psetup_c,
+                solve=self._psolve_c,
             )
 
     # --- running a library call ---

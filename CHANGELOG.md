@@ -6,6 +6,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 project adheres to [Semantic Versioning](https://semver.org/). Before 1.0.0 the API may still
 change.
 
+## [0.4.0] - 2026-12-31
+
+Update to [daskr 0.4.0](https://github.com/HugoMVale/daskr/releases/tag/v0.4.0). The version
+number is now that of daskr; there is no version 0.3.0 of this package.
+
+### Migration from 0.2.0
+
+- **`ILUPreconditioner` has a new default for `lfil`:** `(lenpfac + lenplufac)/2`, which is 10
+  with the other default values; it was 5. The step counts can change. For the old value, give
+  `lfil=5`.
+- **`max_order` cannot be raised above the value given to `DAESolver`.** With `Dense` and
+  `Banded`, 3 was always accepted. To raise the order later, give the highest one to the
+  constructor, and lower it with the property.
+- **`IllegalReason.PRECONDITIONER` is 47**, instead of 53. This matters only if you use the
+  number instead of the name.
+- **Step counts and the last digits of the results can change**, also with `Dense` and
+  `Banded`. Do not compare them exactly with those of 0.2.0.
+
+### Added
+
+- `library_version`: the version of the library daskr that the package contains.
+
+### Changed
+
+- `ILUPreconditioner`: `lfil` can be `None`, the new default. `lfil=0` means the same; it left
+  only the diagonal of the factors, a weak preconditioner.
+- The error norm is calculated in one pass, which takes less time.
+
+### Fixed
+
+- `nonnegative`: the solution between two steps, that of the last step, and the `y` that
+  `roots` receives could have negative components, smaller than the tolerances.
+- `BandedPreconditioner` and `ILUPreconditioner`: with a small `atol`, the integration could
+  fail at the start with `Status.PRECONDITIONER_FAILED`, if a component and its derivative
+  were zero.
+- After `max_order` was raised, the solver could choose the order of the next step with an
+  error estimate from values that no step had computed.
+- `ILUPreconditioner` with `scale_columns`: a part of the scaling was in single precision.
+- The documentation of `lfil` was wrong: it limits all the elements in each row of the factors,
+  not only those in addition to the elements of the matrix.
+- The other changes of daskr 0.4.0: see its
+  [changelog](https://github.com/HugoMVale/daskr/blob/v0.4.0/CHANGELOG.md).
+
 ## [0.2.0] - 2026-12-24
 
 Update to [daskr 0.3.0](https://github.com/HugoMVale/daskr/releases/tag/v0.3.0), with its new
@@ -119,5 +162,6 @@ bundled in the wheels.
 - Wheels for Linux, macOS and Windows; documentation with a user guide and two example
   notebooks.
 
+[0.4.0]: https://github.com/HugoMVale/daskr-python/releases/tag/v0.4.0
 [0.2.0]: https://github.com/HugoMVale/daskr-python/releases/tag/v0.2.0
 [0.1.0]: https://github.com/HugoMVale/daskr-python/releases/tag/v0.1.0

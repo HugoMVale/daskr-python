@@ -1,7 +1,7 @@
 project(
   'daskr',
   ['fortran'],
-  version : '0.2.0',
+  version : '0.4.0',
   meson_version: '>=1.5.0',
   default_options: [
     'buildtype=release',
@@ -26,8 +26,8 @@ else
   daskr_so_name = 'libdaskr.so'
 endif
 
-# The file name of the shared library has the ABI version (libdaskr.so.2,
-# libdaskr.2.dylib, daskr-2.dll); the copy in the package has a stable one. The
+# The file name of the shared library has the ABI version (libdaskr.so.3,
+# libdaskr.3.dylib, daskr-3.dll); the copy in the package has a stable one. The
 # subproject install is skipped (see pyproject.toml).
 custom_target(
   'daskr_shared_copy',

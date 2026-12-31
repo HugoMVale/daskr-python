@@ -13,7 +13,7 @@ import sys
 from ctypes import POINTER, c_char_p, c_double, c_int, c_int64, c_size_t, c_void_p
 from pathlib import Path
 
-ABI_VERSION = 2
+ABI_VERSION = 3
 """Version of the C ABI mirrored by the `ctypes` declarations of this package."""
 
 MESSAGE_LEN = 160
@@ -55,6 +55,7 @@ class KrylovOptions(ctypes.Structure):
     """`daskr_krylov_options`."""
 
     _fields_ = [
+        ("size", c_size_t),
         ("max_dimension", c_int),
         ("orthogonalization", c_int),
         ("max_restarts", c_int),
@@ -66,6 +67,7 @@ class ILUOptions(ctypes.Structure):
     """`daskr_ilu_options`."""
 
     _fields_ = [
+        ("size", c_size_t),
         ("ml", c_int),
         ("mu", c_int),
         ("lenpfac", c_int),
@@ -157,9 +159,10 @@ DESTROY_FN = ctypes.CFUNCTYPE(None, c_void_p)
 
 
 class PreconditionerFunctions(ctypes.Structure):
-    """`daskr_user_preconditioner_functions`."""
+    """`daskr_user_preconditioner_functions`; `size` must be the size of the structure."""
 
     _fields_ = [
+        ("size", c_size_t),
         ("initialize", INITIALIZE_FN),
         ("setup", SETUP_FN),
         ("solve", SOLVE_FN),
@@ -177,6 +180,7 @@ _preconditioner_p = c_void_p  # `daskr_preconditioner *`
 # name -> (restype, argtypes): the functions of `daskr.h` that the package uses
 _SIGNATURES: dict[str, tuple[object, list[object]]] = {
     "daskr_abi_version": (c_int, []),
+    "daskr_version": (c_char_p, []),
     "daskr_create": (_solver_p, []),
     "daskr_destroy": (None, [_solver_p]),
     "daskr_config_defaults": (None, [POINTER(Config), c_size_t]),
@@ -187,7 +191,7 @@ _SIGNATURES: dict[str, tuple[object, list[object]]] = {
         [_preconditioner_p, POINTER(KrylovOptions)],
     ),
     "daskr_linear_solver_destroy": (None, [_linear_solver_p]),
-    "daskr_krylov_options_defaults": (None, [POINTER(KrylovOptions)]),
+    "daskr_krylov_options_defaults": (None, [POINTER(KrylovOptions), c_size_t]),
     "daskr_user_preconditioner": (
         _preconditioner_p,
         [POINTER(PreconditionerFunctions), c_void_p],
@@ -195,7 +199,7 @@ _SIGNATURES: dict[str, tuple[object, list[object]]] = {
     "daskr_banded_preconditioner": (_preconditioner_p, [c_int, c_int]),
     "daskr_ilu_preconditioner": (_preconditioner_p, [POINTER(ILUOptions)]),
     "daskr_preconditioner_destroy": (None, [_preconditioner_p]),
-    "daskr_ilu_options_defaults": (None, [POINTER(ILUOptions)]),
+    "daskr_ilu_options_defaults": (None, [POINTER(ILUOptions), c_size_t]),
     "daskr_initialize": (
         c_int,
         [
@@ -282,3 +286,16 @@ def load_library() -> ctypes.CDLL:
         function.restype = restype
         function.argtypes = argtypes
     return library
+
+
+def library_version() -> str:
+    """Return the version of the Fortran library daskr that the package contains.
+
+    It can differ from `daskr.__version__`, the version of the Python package.
+
+    Returns
+    -------
+    str
+        The version, such as `"0.4.0"`.
+    """
+    return load_library().daskr_version().decode()

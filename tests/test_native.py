@@ -29,11 +29,11 @@ STRUCTURES = {
         128,
         [0, 8, 16, 24, 32, 40, 48, 52, 56, 64, 72, 80, 88, 92, 96, 100, 104, 112, 120],
     ),
-    "daskr_krylov_options": (_native.KrylovOptions, 24, [0, 4, 8, 16]),
+    "daskr_krylov_options": (_native.KrylovOptions, 32, [0, 8, 12, 16, 24]),
     "daskr_ilu_options": (
         _native.ILUOptions,
-        56,
-        [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48],
+        64,
+        [0, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56],
     ),
     "daskr_statistics": (
         _native.Statistics,
@@ -47,16 +47,16 @@ STRUCTURES = {
     ),
     "daskr_user_preconditioner_functions": (
         _native.PreconditionerFunctions,
-        32,
-        [0, 8, 16, 24],
+        40,
+        [0, 8, 16, 24, 32],
     ),
 }
 
 # The functions of `daskr.h` that the package does not use
 UNUSED_FUNCTIONS = {
-    "daskr_custom_dense_solver",
-    "daskr_custom_banded_solver",
-    "daskr_sparse_solver",
+    "daskr_user_dense_solver",
+    "daskr_user_banded_solver",
+    "daskr_user_sparse_solver",
     "daskr_user_solver",
     "daskr_eval_residual",
 }
@@ -69,7 +69,7 @@ def member_names(structure):
 
 def test_abi_version():
     """Check that the library has the expected ABI version."""
-    assert lib.daskr_abi_version() == _native.ABI_VERSION == 2
+    assert lib.daskr_abi_version() == _native.ABI_VERSION == 3
 
 
 def test_abi_mismatch_is_rejected(monkeypatch):
@@ -194,15 +194,20 @@ def test_config_defaults():
 
 def test_krylov_defaults():
     """Check the documented defaults of `daskr_krylov_options`."""
-    options = filled_by(_native.KrylovOptions, lib.daskr_krylov_options_defaults)
+    size = ctypes.sizeof(_native.KrylovOptions)
+    options = filled_by(_native.KrylovOptions, lib.daskr_krylov_options_defaults, size)
+    assert options.size == size
     assert (options.max_dimension, options.orthogonalization) == (0, 0)
     assert (options.max_restarts, options.tolerance) == (5, 0.05)
 
 
 def test_ilu_defaults():
     """Check the documented defaults of `daskr_ilu_options`."""
-    options = filled_by(_native.ILUOptions, lib.daskr_ilu_options_defaults)
+    size = ctypes.sizeof(_native.ILUOptions)
+    options = filled_by(_native.ILUOptions, lib.daskr_ilu_options_defaults, size)
+    assert options.size == size
     assert options.method == _ILUMethod.ILUT
+    assert (options.lfil, options.tolilut, options.row_norm) == (0, 0.001, 1)
     for name in ("ml", "mu", "lenpfac", "lenplufac"):  # required options
         assert getattr(options, name) == 0
 

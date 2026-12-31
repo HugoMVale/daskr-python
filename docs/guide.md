@@ -85,7 +85,7 @@ a[i+1, i]`). The binding converts it to the internal storage of the library.
 
 The guide of the Fortran library, [Choosing a linear
 solver](https://hugomvale.github.io/daskr/page/linear-solvers.html), has more advice and
-measured times. Some solvers described there (LAPACK, KLU) are not part of this package.
+measured times. Some solvers described there (LAPACK, KLU, SuperLU) are not part of this package.
 
 ### Options of the ILU preconditioner
 
@@ -93,13 +93,14 @@ measured times. Some solvers described there (LAPACK, KLU) are not part of this 
 |----------------|-------------------------------------------------------|
 | `ml`, `mu`     | The half-bandwidths of the iteration matrix.          |
 | `lenpfac`      | Nonzeros in a row of the matrix, plus 1. The default, 8, is for one unknown at each point of a 2D or 3D grid. With several, add the couplings between them. |
-| `lenplufac`    | 12, the default.                                      |
-| `lfil`         | 5, the default. A larger value gives a better, but more expensive preconditioner. |
-| `tolilut`      | 0.001, the default. A smaller value has the same effect. |
+| `lenplufac`    | 12, the default. With the default `lfil`, the factors always fit. |
+| `lfil`         | The default, `(lenpfac + lenplufac)/2`. It is the largest number of elements in each row of the factors: `lfil` in L, `lfil - 1` in U, and the diagonal. A larger value gives a better, but more expensive preconditioner. |
+| `tolilut`      | 0.001, the default. A smaller value also gives a better, but more expensive preconditioner. |
 
-`lenpfac` and `lenplufac` only reserve space: more than needed does not change the results.
-If the space is too small, the integration fails with `Status.PRECONDITIONER_SPACE`, possibly
-late. Then increase them.
+`lenpfac` and `lenplufac` reserve space. They also set the default of `lfil`; if you give
+`lfil`, more space than needed does not change the results. If the space is too small, the
+integration fails with `Status.PRECONDITIONER_SPACE`, possibly late. Then increase `lenpfac`
+(or `lenplufac`, if you gave `lfil`).
 
 ## Tolerances
 

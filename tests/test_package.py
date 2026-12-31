@@ -3,6 +3,8 @@
 import doctest
 import importlib.metadata
 import importlib.resources
+import re
+from pathlib import Path
 
 import daskr
 from daskr import _solve, _solver
@@ -11,6 +13,19 @@ from daskr import _solve, _solver
 def test_version():
     """Check that the package version is available."""
     assert daskr.__version__
+
+
+def test_library_version():
+    """Check the version of the library against the header that it was built from."""
+    version = daskr.library_version()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    header = (
+        Path(__file__).parents[1]
+        / "subprojects" / "daskr" / "c" / "include" / "daskr" / "daskr.h"
+    )  # fmt: skip
+    if header.is_file():
+        text = header.read_text(encoding="utf-8")
+        assert f'#define DASKR_VERSION "{version}"' in text
 
 
 def test_public_names():
@@ -59,6 +74,6 @@ def test_public_api():
         "ILUPreconditioner", "UserPreconditioner", "InitialConditionOptions",
         "DaskrError", "IllegalInputError", "IntegrationError", "RecoverableError",
         "ToleranceWarning",
-        "__version__",
+        "__version__", "library_version",
     }  # fmt: skip
     assert set(daskr.__all__) == expected
