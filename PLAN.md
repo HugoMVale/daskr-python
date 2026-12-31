@@ -29,9 +29,8 @@ The parts below the log describe version 0.1.0; where they differ, the log is ri
   functions, the third from `Bridge`. `IllegalReason.PRECONDITIONER` is 47. Decisions of the
   user: the version of the package is now that of daskr (0.3.0 is skipped); the default `lfil`
   is that of the library (`None`, passed as 0); `library_version()` is public. The sparse
-  solvers of the C API stay undeclared (`UNUSED_FUNCTIONS` in `tests/test_native.py`). Before
-  the release: pin `subprojects/daskr.wrap` to the tag `v0.4.0` (it names the branch
-  `release-0.4.0` until then), and set the date in `CHANGELOG.md`.
+  solvers of the C API stay undeclared (`UNUSED_FUNCTIONS` in `tests/test_native.py`).
+  2026-12-31: `subprojects/daskr.wrap` pinned to the tag `v0.4.0`, after its release.
 - 2026-12-24: update to the C API of daskr 0.3.0 (ABI version 2). `_native.py` declares only
   the functions that the package uses; `tests/test_native.py` compares the declarations with
   the header (members, functions, codes) and the layout with a C compiler. The linear solver

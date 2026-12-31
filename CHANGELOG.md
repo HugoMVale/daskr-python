@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 project adheres to [Semantic Versioning](https://semver.org/). Before 1.0.0 the API may still
 change.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-31
 
 Update to [daskr 0.4.0](https://github.com/HugoMVale/daskr/releases/tag/v0.4.0). The version
 number is now that of daskr; there is no version 0.3.0 of this package.
